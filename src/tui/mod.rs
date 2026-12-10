@@ -1,5 +1,6 @@
 pub mod render;
 pub mod state;
+pub mod theme;
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -37,6 +38,7 @@ pub fn run_tui() -> io::Result<()> {
 
     let mut app = AppState::new();
     let mut last_telemetry = Instant::now();
+    let mut last_theme_check = Instant::now();
 
     let res = loop {
         if let Err(e) = terminal.draw(|f| render::draw(f, &app)) {
@@ -52,6 +54,11 @@ pub fn run_tui() -> io::Result<()> {
         }
 
         app.flush_live_rgb_if_due();
+
+        if last_theme_check.elapsed() >= Duration::from_millis(500) {
+            app.refresh_theme();
+            last_theme_check = Instant::now();
+        }
 
         if last_telemetry.elapsed() >= Duration::from_millis(1500) {
             app.refresh_telemetry();

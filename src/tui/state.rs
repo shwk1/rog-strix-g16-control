@@ -8,6 +8,7 @@ use crate::hid::aura::{AuraMode, AuraSpeed, AuraZone, Rgb};
 use crate::protocol::{client, Command, DEFAULT_SOCKET};
 use crate::sysfs::profile::PlatformProfile;
 use crate::sysfs::{armoury, battery, fans, profile, sys_path, BoardInfo};
+use crate::tui::theme::{default_kdeglobals_path, Theme, ThemeMode, ThemeWatcher};
 
 pub const AURA_MODES: &[AuraMode] =
     &[AuraMode::Static, AuraMode::Breathe, AuraMode::RainbowCycle, AuraMode::RainbowWave, AuraMode::Pulse];
@@ -161,6 +162,9 @@ pub struct AppState {
     pub fan_point_idx: usize,   // 0..8
     pub fan_points: [(u8, u8); 8], // (temp_c, pct 0..100)
 
+    // Tema Neo-Win98 sincronizado en vivo con Plasma 6 (`kdeglobals`)
+    pub theme_watcher: ThemeWatcher,
+
     // Seams inyectables para tests (por defecto apuntan al daemon/path real)
     pub(crate) cmd_runner: fn(&Command) -> Result<String, String>,
     pub(crate) presets_path: PathBuf,
@@ -232,11 +236,24 @@ impl AppState {
             fan_channel_idx: 0,
             fan_point_idx: 0,
             fan_points,
+            theme_watcher: ThemeWatcher::new(default_kdeglobals_path()),
             cmd_runner: send_daemon_cmd,
             presets_path,
         };
         app.refresh_telemetry();
         app
+    }
+
+    pub fn theme(&self) -> Theme {
+        Theme::for_mode(self.theme_watcher.mode())
+    }
+
+    pub fn theme_mode(&self) -> ThemeMode {
+        self.theme_watcher.mode()
+    }
+
+    pub fn refresh_theme(&mut self) -> bool {
+        self.theme_watcher.refresh()
     }
 
     pub fn refresh_telemetry(&mut self) {

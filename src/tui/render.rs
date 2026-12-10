@@ -11,27 +11,21 @@ use super::state::{
     parse_hex_rgb, ActiveTab, AppState, AuraTarget, AURA_MODES, AURA_SPEEDS, AURA_ZONES,
     LED_NAMES, LED_SHORT, LED_VISUAL_ROWS, QUICK_COLORS,
 };
-
-const BG: Color = Color::Rgb(17, 20, 27);
-const CARD: Color = Color::Rgb(24, 28, 38);
-const BORDER: Color = Color::Rgb(46, 54, 74);
-const ACCENT: Color = Color::Rgb(225, 29, 72);
-const CYAN: Color = Color::Rgb(56, 189, 248);
-const OK: Color = Color::Rgb(74, 222, 128);
-const WARN: Color = Color::Rgb(251, 146, 60);
-const FG: Color = Color::Rgb(230, 235, 245);
-const MUTED: Color = Color::Rgb(138, 149, 173);
-const SEL_BG: Color = Color::Rgb(39, 46, 66);
+use super::theme::Theme;
 
 pub fn draw(frame: &mut Frame, app: &AppState) {
+    let theme = app.theme();
     let area = frame.area();
-    frame.render_widget(Block::default().style(Style::default().bg(BG).fg(FG)), area);
+    frame.render_widget(
+        Block::default().style(Style::default().bg(theme.window_bg).fg(theme.fg)),
+        area,
+    );
 
     let root = Layout::default()
         .direction(Direction::Vertical)
         .margin(1)
         .constraints([
-            Constraint::Length(3), // Cabecera + Daemon badge
+            Constraint::Length(3), // Barra de título Win98 + barra de sistema
             Constraint::Length(4), // Telemetría (Temp + 3 Fans)
             Constraint::Length(3), // Perfiles + Tabs
             Constraint::Min(14),   // Contenido pestaña activa
@@ -39,32 +33,106 @@ pub fn draw(frame: &mut Frame, app: &AppState) {
         ])
         .split(area);
 
-    draw_header(frame, root[0], app);
-    draw_telemetry(frame, root[1], app);
-    draw_profiles_and_tabs(frame, root[2], app);
+    draw_header(frame, root[0], app, &theme);
+    draw_telemetry(frame, root[1], app, &theme);
+    draw_profiles_and_tabs(frame, root[2], app, &theme);
 
     match app.tab {
-        ActiveTab::Aura => draw_aura_tab(frame, root[3], app),
-        ActiveTab::Power => draw_power_tab(frame, root[3], app),
-        ActiveTab::Fans => draw_fans_tab(frame, root[3], app),
+        ActiveTab::Aura => draw_aura_tab(frame, root[3], app, &theme),
+        ActiveTab::Power => draw_power_tab(frame, root[3], app, &theme),
+        ActiveTab::Fans => draw_fans_tab(frame, root[3], app, &theme),
     }
 
-    draw_footer(frame, root[4], app);
+    draw_footer(frame, root[4], app, &theme);
 }
 
-fn card_block(title: &str) -> Block<'_> {
+/// Bloque de contenido (listas, gráficos, métricas) con esquinas 0px y fondo `view_bg`.
+fn view_block<'a>(title: &'a str, theme: &Theme) -> Block<'a> {
     Block::default()
         .title(Span::styled(
             format!(" {title} "),
-            Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
         ))
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(BORDER))
-        .style(Style::default().bg(CARD).fg(FG))
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(theme.border))
+        .style(Style::default().bg(theme.view_bg).fg(theme.fg))
 }
 
-fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
+/// Bloque de chrome (barras de herramientas, perfiles, tabs, footer) con esquinas 0px.
+fn chrome_block<'a>(title: &'a str, theme: &Theme) -> Block<'a> {
+    Block::default()
+        .title(Span::styled(
+            format!(" {title} "),
+            Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(theme.border))
+        .style(Style::default().bg(theme.window_alt).fg(theme.fg))
+}
+
+/// Construye la barra de título clásica Win98 con degradado `#000080 → #1084d0`.
+fn titlebar_line(width: usize, title: &str, theme: &Theme) -> Line<'static> {
+    let buttons = " [_][□][×] ";
+    let btn_chars = buttons.chars().count();
+    let title_width = width.saturating_sub(btn_chars);
+
+    let mut chars: Vec<char> = title.chars().take(title_width).collect();
+    while chars.len() < title_width {
+        chars.push(' ');
+    }
+
+    let (Color::Rgb(r0, g0, b0), Color::Rgb(r1, g1, b1)) = (theme.title_bg, theme.title_bg_end)
+    else {
+        return Line::from(Span::styled(
+            format!("{title}{buttons}"),
+            Style::default().bg(theme.title_bg).fg(theme.on_accent).add_modifier(Modifier::BOLD),
+        ));
+    };
+
+    let denom = title_width.saturating_sub(1).max(1) as f32;
+    let mut spans = Vec::with_capacity(chars.len() + 1);
+    for (i, ch) in chars.into_iter().enumerate() {
+        let t = i as f32 / denom;
+        let r = (r0 as f32 + (r1 as f32 - r0 as f32) * t).round() as u8;
+        let g = (g0 as f32 + (g1 as f32 - g0 as f32) * t).round() as u8;
+        let b = (b0 as f32 + (b1 as f32 - b0 as f32) * t).round() as u8;
+        spans.push(Span::styled(
+            ch.to_string(),
+            Style::default()
+                .bg(Color::Rgb(r, g, b))
+                .fg(theme.on_accent)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    if width >= btn_chars {
+        spans.push(Span::styled(
+            buttons,
+            Style::default()
+                .bg(theme.window_bg)
+                .fg(theme.fg)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    Line::from(spans)
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, app: &AppState, theme: &Theme) {
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Length(2)])
+        .split(area);
+
+    let title = titlebar_line(
+        rows[0].width as usize,
+        " ■ ROG STRIX G16 · G614PR — Panel de Control",
+        theme,
+    );
+    frame.render_widget(Paragraph::new(title), rows[0]);
+
     let ac_str = match app.bat_ac {
         Some(true) => "AC",
         Some(false) => "BAT",
@@ -76,40 +144,52 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &AppState) {
         .unwrap_or_else(|| "?%".into());
 
     let (badge_txt, badge_col) = if app.daemon_online {
-        (" ● DAEMON OK ", OK)
+        ("● DAEMON OK", theme.ok)
     } else {
-        (" ● SIN DAEMON ", WARN)
+        ("● SIN DAEMON", theme.warn)
     };
 
-    let line = Line::from(vec![
+    let sep = Span::styled("  │  ", Style::default().fg(theme.border));
+    let info_line = Line::from(vec![
         Span::styled(
-            " ROG STRIX G16 · G614PR ",
-            Style::default().fg(Color::White).bg(ACCENT).add_modifier(Modifier::BOLD),
+            format!(" BIOS {}", app.board.bios_version),
+            Style::default().fg(theme.fg),
         ),
-        Span::raw("  "),
-        Span::styled(format!("BIOS {}", app.board.bios_version), Style::default().fg(MUTED)),
-        Span::raw("  │  "),
-        Span::styled(format!("Bat {cap_str} ({ac_str})"), Style::default().fg(CYAN)),
-        Span::raw("  │  "),
+        sep.clone(),
+        Span::styled(
+            format!("Bat {cap_str} ({ac_str})"),
+            Style::default().fg(theme.accent_alt).add_modifier(Modifier::BOLD),
+        ),
+        sep.clone(),
         Span::styled(
             badge_txt,
             Style::default().fg(badge_col).add_modifier(Modifier::BOLD),
         ),
+        sep,
+        Span::styled(
+            app.theme_mode().label(),
+            Style::default().fg(theme.muted),
+        ),
     ]);
 
-    let p = Paragraph::new(line)
+    let info_borders = if rows[1].height >= 2 {
+        Borders::LEFT | Borders::RIGHT | Borders::BOTTOM
+    } else {
+        Borders::LEFT | Borders::RIGHT
+    };
+    let info = Paragraph::new(info_line)
         .block(
             Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(BORDER))
-                .style(Style::default().bg(CARD)),
+                .borders(info_borders)
+                .border_type(BorderType::Plain)
+                .border_style(Style::default().fg(theme.border))
+                .style(Style::default().bg(theme.window_alt).fg(theme.fg)),
         )
         .alignment(Alignment::Left);
-    frame.render_widget(p, area);
+    frame.render_widget(info, rows[1]);
 }
 
-fn draw_telemetry(frame: &mut Frame, area: Rect, app: &AppState) {
+fn draw_telemetry(frame: &mut Frame, area: Rect, app: &AppState, theme: &Theme) {
     let cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
@@ -125,9 +205,9 @@ fn draw_telemetry(frame: &mut Frame, area: Rect, app: &AppState) {
         .map(|t| format!("{t:.1}°C"))
         .unwrap_or_else(|| "—".into());
     let temp_col = match app.cpu_temp {
-        Some(t) if t >= 85.0 => ACCENT,
-        Some(t) if t >= 70.0 => WARN,
-        _ => OK,
+        Some(t) if t >= 85.0 => theme.err,
+        Some(t) if t >= 70.0 => theme.warn,
+        _ => theme.ok,
     };
     let temp_bar = make_bar(app.cpu_temp.unwrap_or(0.0) / 100.0, 12);
     frame.render_widget(
@@ -139,7 +219,7 @@ fn draw_telemetry(frame: &mut Frame, area: Rect, app: &AppState) {
             Line::from(Span::styled(temp_bar, Style::default().fg(temp_col))),
         ])
         .alignment(Alignment::Center)
-        .block(card_block("CPU TEMP")),
+        .block(view_block("CPU TEMP", theme)),
         cols[0],
     );
 
@@ -153,18 +233,18 @@ fn draw_telemetry(frame: &mut Frame, area: Rect, app: &AppState) {
             Paragraph::new(vec![
                 Line::from(Span::styled(
                     txt,
-                    Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+                    Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
                 )),
-                Line::from(Span::styled(bar, Style::default().fg(CYAN))),
+                Line::from(Span::styled(bar, Style::default().fg(theme.accent_alt))),
             ])
             .alignment(Alignment::Center)
-            .block(card_block(fan_labels[i])),
+            .block(view_block(fan_labels[i], theme)),
             cols[i + 1],
         );
     }
 }
 
-fn draw_profiles_and_tabs(frame: &mut Frame, area: Rect, app: &AppState) {
+fn draw_profiles_and_tabs(frame: &mut Frame, area: Rect, app: &AppState, theme: &Theme) {
     let cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(48), Constraint::Percentage(52)])
@@ -179,29 +259,37 @@ fn draw_profiles_and_tabs(frame: &mut Frame, area: Rect, app: &AppState) {
     for (k, id, label) in profs {
         let active = app.active_profile == id;
         let style = if active {
-            Style::default().bg(ACCENT).fg(Color::White).add_modifier(Modifier::BOLD)
+            Style::default()
+                .bg(theme.title_bg)
+                .fg(theme.on_accent)
+                .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(MUTED)
+            Style::default().fg(theme.muted)
         };
         spans.push(Span::styled(format!(" [{k}] {label} "), style));
         spans.push(Span::raw(" "));
     }
     frame.render_widget(
-        Paragraph::new(Line::from(spans)).block(card_block("PERFIL")),
+        Paragraph::new(Line::from(spans)).block(chrome_block("PERFIL", theme)),
         cols[0],
     );
 
     let titles = vec![" [F1] Aura & 8 LEDs ", " [F2] Potencia & GPU ", " [F3] Curvas Fan "];
     let tabs = Tabs::new(titles)
         .select(app.tab as usize)
-        .block(card_block("VISTA (Tab)"))
-        .style(Style::default().fg(MUTED))
-        .highlight_style(Style::default().fg(Color::White).bg(ACCENT).add_modifier(Modifier::BOLD))
+        .block(chrome_block("VISTA (Tab)", theme))
+        .style(Style::default().fg(theme.muted))
+        .highlight_style(
+            Style::default()
+                .fg(theme.on_accent)
+                .bg(theme.title_bg)
+                .add_modifier(Modifier::BOLD),
+        )
         .divider("│");
     frame.render_widget(tabs, cols[1]);
 }
 
-fn draw_aura_tab(frame: &mut Frame, area: Rect, app: &AppState) {
+fn draw_aura_tab(frame: &mut Frame, area: Rect, app: &AppState, theme: &Theme) {
     let cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
@@ -214,34 +302,81 @@ fn draw_aura_tab(frame: &mut Frame, area: Rect, app: &AppState) {
         AuraTarget::Led(i) => LED_NAMES[i.min(7)].to_string(),
     };
 
+    let [qr, qg, qb] = QUICK_COLORS[app.quick_color_idx].1;
+    let quick_row = sel_row_with_swatch(
+        app.aura_row == 8,
+        "Color rápido",
+        Color::Rgb(qr, qg, qb),
+        format!("◀ {} ▶  (Enter aplica)", QUICK_COLORS[app.quick_color_idx].0),
+        theme,
+    );
+
     let rows: Vec<Line> = vec![
-        sel_row(app.aura_row == 0, "Brillo (0x5A)", format!("{} / 3  {}", app.kbd_brightness, make_bar(app.kbd_brightness as f32 / 3.0, 12)), CYAN),
-        sel_row(app.aura_row == 1, "Objetivo", format!("◀ {target_label} ▶"), Color::White),
-        sel_row(app.aura_row == 2, "Rojo   (R)", format!("{r:3}  {}", make_bar(r as f32 / 255.0, 18)), Color::Rgb(255, 80, 80)),
-        sel_row(app.aura_row == 3, "Verde  (G)", format!("{g:3}  {}", make_bar(g as f32 / 255.0, 18)), Color::Rgb(80, 255, 120)),
-        sel_row(app.aura_row == 4, "Azul   (B)", format!("{b:3}  {}", make_bar(b as f32 / 255.0, 18)), Color::Rgb(90, 160, 255)),
-        sel_row(app.aura_row == 5, "Modo Aura", format!("◀ {} ▶", AURA_MODES[app.mode_idx].as_str()), FG),
-        sel_row(app.aura_row == 6, "Velocidad", format!("◀ {} ▶", AURA_SPEEDS[app.speed_idx].as_str()), FG),
-        sel_row(app.aura_row == 7, "Zona Aura", format!("◀ {} ▶", AURA_ZONES[app.zone_idx].as_str()), FG),
         sel_row(
-            app.aura_row == 8,
-            "Color rápido",
-            format!("◀ {} ▶  (Enter aplica)", QUICK_COLORS[app.quick_color_idx].0),
-            {
-                let [qr, qg, qb] = QUICK_COLORS[app.quick_color_idx].1;
-                Color::Rgb(qr, qg, qb)
-            },
+            app.aura_row == 0,
+            "Brillo (0x5A)",
+            format!("{} / 3  {}", app.kbd_brightness, make_bar(app.kbd_brightness as f32 / 3.0, 12)),
+            theme.accent_alt,
+            theme,
         ),
+        sel_row(app.aura_row == 1, "Objetivo", format!("◀ {target_label} ▶"), theme.fg, theme),
+        sel_row(
+            app.aura_row == 2,
+            "Rojo   (R)",
+            format!("{r:3}  {}", make_bar(r as f32 / 255.0, 18)),
+            theme.rgb_r,
+            theme,
+        ),
+        sel_row(
+            app.aura_row == 3,
+            "Verde  (G)",
+            format!("{g:3}  {}", make_bar(g as f32 / 255.0, 18)),
+            theme.rgb_g,
+            theme,
+        ),
+        sel_row(
+            app.aura_row == 4,
+            "Azul   (B)",
+            format!("{b:3}  {}", make_bar(b as f32 / 255.0, 18)),
+            theme.rgb_b,
+            theme,
+        ),
+        sel_row(
+            app.aura_row == 5,
+            "Modo Aura",
+            format!("◀ {} ▶", AURA_MODES[app.mode_idx].as_str()),
+            theme.fg,
+            theme,
+        ),
+        sel_row(
+            app.aura_row == 6,
+            "Velocidad",
+            format!("◀ {} ▶", AURA_SPEEDS[app.speed_idx].as_str()),
+            theme.fg,
+            theme,
+        ),
+        sel_row(
+            app.aura_row == 7,
+            "Zona Aura",
+            format!("◀ {} ▶", AURA_ZONES[app.zone_idx].as_str()),
+            theme.fg,
+            theme,
+        ),
+        quick_row,
         sel_row(
             app.aura_row == 9,
             "Preset Slot",
             format!("◀ Slot {} ▶  (Enter=Cargar · s=Guardar)", app.preset_slot_idx + 1),
-            WARN,
+            theme.warn,
+            theme,
         ),
     ];
 
     frame.render_widget(
-        Paragraph::new(rows).block(card_block("CONTROLES RGB EN TIEMPO REAL (←/→ ajusta · Shift=paso rápido)")),
+        Paragraph::new(rows).block(view_block(
+            "CONTROLES RGB EN TIEMPO REAL (←/→ ajusta · Shift=paso rápido)",
+            theme,
+        )),
         cols[0],
     );
 
@@ -262,15 +397,15 @@ fn draw_aura_tab(frame: &mut Frame, area: Rect, app: &AppState) {
             Span::raw("  "),
             Span::styled("            ", Style::default().bg(Color::Rgb(r, g, b))),
             Span::raw("  "),
-            Span::styled(hex, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            Span::styled(hex, Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)),
         ]),
         Line::from(Span::styled(
             "  Enter: aplicar · l: LampArray sólido",
-            Style::default().fg(MUTED),
+            Style::default().fg(theme.muted),
         )),
     ];
     frame.render_widget(
-        Paragraph::new(preview_lines).block(card_block("VISTA PREVIA TRUECOLOR")),
+        Paragraph::new(preview_lines).block(view_block("VISTA PREVIA TRUECOLOR", theme)),
         right[0],
     );
 
@@ -278,20 +413,23 @@ fn draw_aura_tab(frame: &mut Frame, area: Rect, app: &AppState) {
     let row_tags = ["Tecl: ", "Barr: "];
     let mut led_lines = Vec::new();
     for (row_i, row_ids) in LED_VISUAL_ROWS.iter().enumerate() {
-        let mut spans = vec![Span::styled(row_tags[row_i], Style::default().fg(MUTED))];
+        let mut spans = vec![Span::styled(row_tags[row_i], Style::default().fg(theme.muted))];
         for &idx in row_ids {
             let [lr, lg, lb] = app.led_rgb[idx];
             let selected = app.aura_target == AuraTarget::Led(idx);
             let fg_c = if (lr as u16 + lg as u16 + lb as u16) > 400 {
-                Color::Rgb(15, 18, 25)
+                Color::Rgb(0, 0, 0)
             } else {
-                Color::White
+                Color::Rgb(255, 255, 255)
             };
             let short = LED_SHORT[idx].trim();
             let label = if selected { format!("[{short}]") } else { format!(" {short} ") };
             spans.push(Span::styled(
                 label,
-                Style::default().bg(Color::Rgb(lr, lg, lb)).fg(fg_c).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .bg(Color::Rgb(lr, lg, lb))
+                    .fg(fg_c)
+                    .add_modifier(Modifier::BOLD),
             ));
             spans.push(Span::raw(" "));
         }
@@ -299,20 +437,23 @@ fn draw_aura_tab(frame: &mut Frame, area: Rect, app: &AppState) {
     }
     led_lines.push(Line::from(Span::styled(
         " Tecla 'm': aplicar 8 LEDs ahora",
-        Style::default().fg(MUTED),
+        Style::default().fg(theme.muted),
     )));
     frame.render_widget(
-        Paragraph::new(led_lines).block(card_block("8 LEDs (TECLADO + LIGHTBAR)")),
+        Paragraph::new(led_lines).block(view_block("8 LEDs (TECLADO + LIGHTBAR)", theme)),
         right[1],
     );
 
     // 3 Presets guardados
     let mut p_lines = Vec::new();
     for i in 0..3 {
-        let marker = if app.preset_slot_idx == i { "▶" } else { " " };
+        let active = app.preset_slot_idx == i;
+        let marker = if active { "▶" } else { " " };
         let mut spans = vec![Span::styled(
             format!("{marker} Slot {}: ", i + 1),
-            Style::default().fg(if app.preset_slot_idx == i { Color::White } else { MUTED }),
+            Style::default()
+                .fg(if active { theme.fg } else { theme.muted })
+                .add_modifier(if active { Modifier::BOLD } else { Modifier::empty() }),
         )];
         if let Some(ref pr) = app.presets[i] {
             if pr.kind == "leds8" && pr.leds.len() >= 4 {
@@ -321,82 +462,103 @@ fn draw_aura_tab(frame: &mut Frame, area: Rect, app: &AppState) {
                         spans.push(Span::styled("  ", Style::default().bg(Color::Rgb(cr, cg, cb))));
                     }
                 }
-                spans.push(Span::styled(" 8 LEDs", Style::default().fg(FG)));
+                spans.push(Span::styled(" 8 LEDs", Style::default().fg(theme.fg)));
             } else {
                 if let Some([cr, cg, cb]) = parse_hex_rgb(&pr.color) {
                     spans.push(Span::styled("    ", Style::default().bg(Color::Rgb(cr, cg, cb))));
                 }
-                spans.push(Span::styled(format!(" {} ({})", pr.color, pr.mode), Style::default().fg(FG)));
+                spans.push(Span::styled(
+                    format!(" {} ({})", pr.color, pr.mode),
+                    Style::default().fg(theme.fg),
+                ));
             }
         } else {
-            spans.push(Span::styled("(vacío)", Style::default().fg(MUTED)));
+            spans.push(Span::styled("(vacío)", Style::default().fg(theme.muted)));
         }
         p_lines.push(Line::from(spans));
     }
     frame.render_widget(
-        Paragraph::new(p_lines).block(card_block("3 PRESETS GUARDADOS (s=guardar)")),
+        Paragraph::new(p_lines).block(view_block("3 PRESETS GUARDADOS (s=guardar)", theme)),
         right[2],
     );
 }
 
-fn draw_power_tab(frame: &mut Frame, area: Rect, app: &AppState) {
+fn draw_power_tab(frame: &mut Frame, area: Rect, app: &AppState, theme: &Theme) {
+    // Dejar margen vertical entre sliders para evitar que las barras se fusionen en un bloque sólido.
+    let min_spaced_height = if app.pending_reboot { 19 } else { 18 };
+    let spaced = area.height >= min_spaced_height;
     let mut lines = Vec::new();
     lines.push(sel_row(
         app.power_row == 0,
         "Límite batería",
-        format!("{:3}%  {}  [40..100]", app.charge_limit, make_bar((app.charge_limit as f32 - 40.0) / 60.0, 20)),
-        OK,
+        format!(
+            "{:3}%  {}  [40..100]",
+            app.charge_limit,
+            make_bar((app.charge_limit as f32 - 40.0) / 60.0, 20)
+        ),
+        theme.ok,
+        theme,
     ));
 
     for (idx, s) in app.sliders.iter().enumerate() {
+        if spaced {
+            lines.push(Line::raw(""));
+        }
         let ratio = (s.value - s.min) as f32 / (s.max - s.min).max(1) as f32;
         lines.push(sel_row(
             app.power_row == idx + 1,
             s.label,
             format!("{:3} {:<2} {}  [{}..{}]", s.value, s.unit, make_bar(ratio, 20), s.min, s.max),
-            CYAN,
+            theme.accent_alt,
+            theme,
         ));
     }
 
+    if spaced {
+        lines.push(Line::raw(""));
+    }
     lines.push(sel_row(
         app.power_row == 6,
         "Panel Overdrive",
-        if app.panel_overdrive { "[✓] Activado" } else { "[ ] Desactivado" }.into(),
-        if app.panel_overdrive { OK } else { MUTED },
+        if app.panel_overdrive { "[x] Activado" } else { "[ ] Desactivado" }.into(),
+        if app.panel_overdrive { theme.ok } else { theme.muted },
+        theme,
     ));
     lines.push(sel_row(
         app.power_row == 7,
         "Boot Sound",
-        if app.boot_sound { "[✓] Activado" } else { "[ ] Desactivado" }.into(),
-        if app.boot_sound { OK } else { MUTED },
+        if app.boot_sound { "[x] Activado" } else { "[ ] Desactivado" }.into(),
+        if app.boot_sound { theme.ok } else { theme.muted },
+        theme,
     ));
     let mux_txt = if app.gpu_mux_hybrid { "Hybrid / Optimus (1)" } else { "Dedicated / dGPU (0)" };
     lines.push(sel_row(
         app.power_row == 8,
         "GPU MUX (reboot)",
         format!("◀ {mux_txt} ▶"),
-        WARN,
+        theme.warn,
+        theme,
     ));
 
     lines.push(Line::raw(""));
     if app.pending_reboot {
         lines.push(Line::from(Span::styled(
             "  [!] Cambio pendiente de reinicio (pending_reboot=1)",
-            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+            Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
         )));
     }
     lines.push(Line::from(Span::styled(
         "  ←/→: ajustar valor · Enter/Space: aplicar fila · a: aplicar todos los límites CPU/GPU",
-        Style::default().fg(MUTED),
+        Style::default().fg(theme.muted),
     )));
 
     frame.render_widget(
-        Paragraph::new(lines).block(card_block("POTENCIA, BATERÍA Y GPU MUX (ASUS-ARMOURY)")),
+        Paragraph::new(lines).block(view_block("POTENCIA, BATERÍA Y GPU MUX (ASUS-ARMOURY)", theme)),
         area,
     );
 }
 
-fn draw_fans_tab(frame: &mut Frame, area: Rect, app: &AppState) {
+fn draw_fans_tab(frame: &mut Frame, area: Rect, app: &AppState, theme: &Theme) {
     let split = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(10), Constraint::Length(5)])
@@ -414,13 +576,13 @@ fn draw_fans_tab(frame: &mut Frame, area: Rect, app: &AppState) {
             .name(format!("Curva {} (8 pts)", app.fan_channel().label().to_uppercase()))
             .marker(Marker::Braille)
             .graph_type(GraphType::Line)
-            .style(Style::default().fg(ACCENT))
+            .style(Style::default().fg(theme.title_bg_end))
             .data(&data),
         Dataset::default()
             .name("Punto activo")
             .marker(Marker::Dot)
             .graph_type(GraphType::Scatter)
-            .style(Style::default().fg(Color::White).add_modifier(Modifier::BOLD))
+            .style(Style::default().fg(theme.err).add_modifier(Modifier::BOLD))
             .data(&sel_pt),
     ];
 
@@ -429,18 +591,19 @@ fn draw_fans_tab(frame: &mut Frame, area: Rect, app: &AppState) {
         app.fan_channel().label().to_uppercase()
     );
     let chart = Chart::new(datasets)
-        .block(card_block(&chart_title))
+        .block(view_block(&chart_title, theme))
+        .style(Style::default().bg(theme.view_bg).fg(theme.fg))
         .x_axis(
             Axis::default()
                 .title("Temp °C")
-                .style(Style::default().fg(MUTED))
+                .style(Style::default().fg(theme.muted))
                 .bounds([20.0, 100.0])
                 .labels(["20°", "40°", "60°", "80°", "100°"]),
         )
         .y_axis(
             Axis::default()
                 .title("PWM %")
-                .style(Style::default().fg(MUTED))
+                .style(Style::default().fg(theme.muted))
                 .bounds([0.0, 100.0])
                 .labels(["0%", "50%", "100%"]),
         );
@@ -449,9 +612,12 @@ fn draw_fans_tab(frame: &mut Frame, area: Rect, app: &AppState) {
     let mut pts_spans = vec![Span::raw(" ")];
     for (i, &(t, p)) in app.fan_points.iter().enumerate() {
         let style = if i == app.fan_point_idx {
-            Style::default().bg(ACCENT).fg(Color::White).add_modifier(Modifier::BOLD)
+            Style::default()
+                .bg(theme.title_bg)
+                .fg(theme.on_accent)
+                .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(FG)
+            Style::default().fg(theme.fg)
         };
         pts_spans.push(Span::styled(format!(" P{}:{t}°/{p}% ", i + 1), style));
     }
@@ -459,45 +625,93 @@ fn draw_fans_tab(frame: &mut Frame, area: Rect, app: &AppState) {
         Line::from(pts_spans),
         Line::from(Span::styled(
             " ←/→: elegir punto · ↑/↓: PWM ±5% · [/]: Temp ±1°C · Enter: aplicar · r: Auto (EC) · f: cambiar fan",
-            Style::default().fg(MUTED),
+            Style::default().fg(theme.muted),
         )),
     ];
     frame.render_widget(
-        Paragraph::new(info).block(card_block("PUNTOS DE CURVA")),
+        Paragraph::new(info).block(chrome_block("PUNTOS DE CURVA", theme)),
         split[1],
     );
 }
 
-fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState) {
-    let col = if app.status_is_err { ACCENT } else { OK };
+fn draw_footer(frame: &mut Frame, area: Rect, app: &AppState, theme: &Theme) {
+    let col = if app.status_is_err { theme.err } else { theme.ok };
     let line = Line::from(vec![
-        Span::styled(format!(" {} ", app.status_msg), Style::default().fg(col)),
-        Span::styled("  │  q: salir", Style::default().fg(MUTED)),
+        Span::styled(
+            format!(" {} ", app.status_msg),
+            Style::default().fg(col).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("  │  q: salir", Style::default().fg(theme.muted)),
     ]);
     frame.render_widget(
         Paragraph::new(line).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(BORDER))
-                .style(Style::default().bg(CARD)),
+                .border_type(BorderType::Plain)
+                .border_style(Style::default().fg(theme.border))
+                .style(Style::default().bg(theme.window_alt).fg(theme.fg)),
         ),
         area,
     );
 }
 
-fn sel_row(selected: bool, label: &str, value: String, val_col: Color) -> Line<'static> {
+fn sel_row(
+    selected: bool,
+    label: &str,
+    value: String,
+    val_col: Color,
+    theme: &Theme,
+) -> Line<'static> {
     let prefix = if selected { " ▶ " } else { "   " };
-    let bg = if selected { SEL_BG } else { CARD };
+    let bg = if selected { theme.title_bg } else { theme.view_bg };
+    let label_fg = if selected { theme.on_accent } else { theme.muted };
+    // Sobre fondo #000080 de selección Win98, forzar texto blanco garantiza contraste en Light y Dark.
+    let effective_val_fg = if selected { theme.on_accent } else { val_col };
     Line::from(vec![
         Span::styled(
             format!("{prefix}{label:<16} "),
             Style::default()
                 .bg(bg)
-                .fg(if selected { Color::White } else { MUTED })
+                .fg(label_fg)
                 .add_modifier(if selected { Modifier::BOLD } else { Modifier::empty() }),
         ),
-        Span::styled(value, Style::default().bg(bg).fg(val_col)),
+        Span::styled(
+            value,
+            Style::default()
+                .bg(bg)
+                .fg(effective_val_fg)
+                .add_modifier(if selected { Modifier::BOLD } else { Modifier::empty() }),
+        ),
+    ])
+}
+
+fn sel_row_with_swatch(
+    selected: bool,
+    label: &str,
+    swatch: Color,
+    value: String,
+    theme: &Theme,
+) -> Line<'static> {
+    let prefix = if selected { " ▶ " } else { "   " };
+    let bg = if selected { theme.title_bg } else { theme.view_bg };
+    let label_fg = if selected { theme.on_accent } else { theme.muted };
+    let text_fg = if selected { theme.on_accent } else { theme.fg };
+    Line::from(vec![
+        Span::styled(
+            format!("{prefix}{label:<16} "),
+            Style::default()
+                .bg(bg)
+                .fg(label_fg)
+                .add_modifier(if selected { Modifier::BOLD } else { Modifier::empty() }),
+        ),
+        Span::styled("  ", Style::default().bg(swatch)),
+        Span::styled(
+            format!(" {value}"),
+            Style::default()
+                .bg(bg)
+                .fg(text_fg)
+                .add_modifier(if selected { Modifier::BOLD } else { Modifier::empty() }),
+        ),
     ])
 }
 
@@ -511,11 +725,12 @@ fn make_bar(ratio: f32, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::theme::ThemeMode;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
     fn render_to_buf(app: &AppState) -> ratatui::buffer::Buffer {
-        let backend = TestBackend::new(110, 32);
+        let backend = TestBackend::new(110, 35);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| draw(f, app)).unwrap();
         terminal.backend().buffer().clone()
@@ -562,62 +777,72 @@ mod tests {
         assert_eq!(make_bar(-0.5, 4), "░░░░");
         assert_eq!(make_bar(1.5, 4), "████");
 
-        let s = sel_row(true, "Test", "Val".into(), OK);
-        let u = sel_row(false, "Test", "Val".into(), OK);
+        let theme = Theme::dark();
+        let s = sel_row(true, "Test", "Val".into(), theme.ok, &theme);
+        let u = sel_row(false, "Test", "Val".into(), theme.ok, &theme);
         assert!(s.to_string().starts_with(" ▶ Test"));
         assert!(u.to_string().starts_with("   Test"));
     }
 
     #[test]
-    fn renders_telemetry_thresholds_and_fan_bars() {
-        let mut app = AppState::new();
-        app.cpu_temp = Some(85.0);
-        app.fan_rpms = [Some(3000), Some(6000), Some(0)];
-        app.active_profile = "performance".into();
-        app.status_msg = "OK_TEST".into();
+    fn renders_telemetry_thresholds_and_fan_bars_in_light_and_dark() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let theme = Theme::for_mode(mode);
+            let mut app = AppState::new();
+            app.theme_watcher.set_mode(mode);
+            app.cpu_temp = Some(85.0);
+            app.fan_rpms = [Some(3000), Some(6000), Some(0)];
+            app.active_profile = "performance".into();
+            app.status_msg = "OK_TEST".into();
 
-        let buf = render_to_buf(&app);
-        let txt = buf_to_string(&buf);
-        assert!(txt.contains("CPU TEMP"));
-        assert!(txt.contains("85.0°C"));
-        assert_eq!(find_cell_fg(&buf, "85.0°C"), Some(ACCENT));
-        assert!(txt.contains("3000 RPM"));
-        assert!(txt.contains("6000 RPM"));
-        assert!(txt.contains("0 RPM"));
-        assert!(txt.contains("██████░░░░░░")); // 3000/6000 = 0.5 of width 12
-        assert!(txt.contains("OK_TEST"));
-        assert!(txt.contains("q: salir"));
-        assert_eq!(find_cell_bg(&buf, "[3] Turbo"), Some(ACCENT));
-        assert_eq!(find_cell_fg(&buf, "[1] Silencioso"), Some(MUTED));
+            let buf = render_to_buf(&app);
+            let txt = buf_to_string(&buf);
+            assert!(txt.contains("CPU TEMP"));
+            assert!(txt.contains("85.0°C"));
+            assert_eq!(find_cell_fg(&buf, "85.0°C"), Some(theme.err));
+            assert!(txt.contains("3000 RPM"));
+            assert!(txt.contains("6000 RPM"));
+            assert!(txt.contains("0 RPM"));
+            assert!(txt.contains("██████░░░░░░")); // 3000/6000 = 0.5 of width 12
+            assert!(txt.contains("OK_TEST"));
+            assert!(txt.contains("q: salir"));
+            assert!(txt.contains(mode.label()));
+            assert_eq!(find_cell_bg(&buf, "[3] Turbo"), Some(theme.title_bg));
+            assert_eq!(find_cell_fg(&buf, "[1] Silencioso"), Some(theme.muted));
+            // Fondo exterior de la ventana coincide con Win98Classic / Win98Dark
+            assert_eq!(buf[(0, 0)].bg, theme.window_bg);
 
-        // Boundary 70.0°C -> WARN; 69.9°C -> OK
-        app.cpu_temp = Some(70.0);
-        let buf_warn = render_to_buf(&app);
-        assert_eq!(find_cell_fg(&buf_warn, "70.0°C"), Some(WARN));
+            // Boundary 70.0°C -> WARN; 69.9°C -> OK
+            app.cpu_temp = Some(70.0);
+            let buf_warn = render_to_buf(&app);
+            assert_eq!(find_cell_fg(&buf_warn, "70.0°C"), Some(theme.warn));
 
-        app.cpu_temp = Some(69.9);
-        let buf_ok = render_to_buf(&app);
-        assert_eq!(find_cell_fg(&buf_ok, "69.9°C"), Some(OK));
+            app.cpu_temp = Some(69.9);
+            let buf_ok = render_to_buf(&app);
+            assert_eq!(find_cell_fg(&buf_ok, "69.9°C"), Some(theme.ok));
 
-        // Header + cpu_temp / 100.0 bar (isolated from fan bars)
-        app.cpu_temp = Some(50.0);
-        app.fan_rpms = [None, None, None];
-        app.daemon_online = true;
-        let buf_half = render_to_buf(&app);
-        let txt_half = buf_to_string(&buf_half);
-        assert!(txt_half.contains("ROG STRIX G16"));
-        assert!(txt_half.contains("DAEMON OK"));
-        assert!(txt_half.contains("██████░░░░░░"));
+            // Header + cpu_temp / 100.0 bar (isolated from fan bars)
+            app.cpu_temp = Some(50.0);
+            app.fan_rpms = [None, None, None];
+            app.daemon_online = true;
+            let buf_half = render_to_buf(&app);
+            let txt_half = buf_to_string(&buf_half);
+            assert!(txt_half.contains("ROG STRIX G16"));
+            assert!(txt_half.contains("[_][□][×]"));
+            assert!(txt_half.contains("DAEMON OK"));
+            assert!(txt_half.contains("██████░░░░░░"));
+        }
     }
 
     #[test]
     fn renders_aura_tab_leds_and_presets() {
         let mut app = AppState::new();
+        app.theme_watcher.set_mode(ThemeMode::Dark);
         app.tab = ActiveTab::Aura;
         app.global_rgb = [0xff, 0x00, 0x33];
         app.aura_target = AuraTarget::Led(0);
-        app.led_rgb[0] = [200, 200, 1]; // sum = 401 > 400 -> dark fg
-        app.led_rgb[1] = [200, 200, 0]; // sum = 400 <= 400 -> White fg
+        app.led_rgb[0] = [200, 200, 1]; // sum = 401 > 400 -> black fg
+        app.led_rgb[1] = [200, 200, 0]; // sum = 400 <= 400 -> white fg
         app.preset_slot_idx = 0;
         app.presets[0] = Some(crate::tui::state::RgbPreset {
             kind: "leds8".into(),
@@ -655,13 +880,15 @@ mod tests {
         let s0 = LED_SHORT[0].trim();
         let s1 = LED_SHORT[1].trim();
         assert!(txt.contains(&format!("[{s0}]")));
-        assert_eq!(find_cell_fg(&buf, &format!("[{s0}]")), Some(Color::Rgb(15, 18, 25)));
-        assert_eq!(find_cell_fg(&buf, &format!(" {s1} ")), Some(Color::White));
+        assert_eq!(find_cell_fg(&buf, &format!("[{s0}]")), Some(Color::Rgb(0, 0, 0)));
+        assert_eq!(find_cell_fg(&buf, &format!(" {s1} ")), Some(Color::Rgb(255, 255, 255)));
     }
 
     #[test]
     fn renders_power_and_fans_tabs_selections_and_bars() {
         let mut app = AppState::new();
+        app.theme_watcher.set_mode(ThemeMode::Light);
+        let theme = app.theme();
         app.tab = ActiveTab::Power;
         app.charge_limit = 100; // full bar, so only sliders[0] produces 50% bar
         app.sliders[0].value = 75; // (75-30)/(120-30) = 45/90 = 0.5 -> 10 filled of 20
@@ -686,6 +913,10 @@ mod tests {
             assert!(txt.contains("pending_reboot=1"));
             assert!(txt.contains("██████████░░░░░░░░░░"), "slider 0 bar missing for row {row}");
             assert!(txt.contains(marker), "expected '{marker}' for power_row={row}");
+            // Verificar margen vertical entre sliders (al menos 1 línea en blanco entre PL1 y PL2)
+            let pl1_y = txt.lines().position(|l| l.contains("CPU PL1 (SPL)")).unwrap();
+            let pl2_y = txt.lines().position(|l| l.contains("CPU PL2 (SPPT)")).unwrap();
+            assert!(pl2_y >= pl1_y + 2, "se esperaba margen entre sliders PL1 y PL2");
         }
 
         app.tab = ActiveTab::Fans;
@@ -694,18 +925,29 @@ mod tests {
         let buf = render_to_buf(&app);
         let txt = buf_to_string(&buf);
         assert!(txt.contains("CURVA VENTILADOR: GPU"));
-        assert_eq!(find_cell_bg(&buf, "P2:"), Some(ACCENT));
-        assert_ne!(find_cell_bg(&buf, "P1:"), Some(ACCENT));
+        assert_eq!(find_cell_bg(&buf, "P2:"), Some(theme.title_bg));
+        assert_ne!(find_cell_bg(&buf, "P1:"), Some(theme.title_bg));
     }
 
     #[test]
-    fn renders_all_three_tabs_without_panic() {
+    fn uses_strictly_square_borders_across_all_tabs_and_modes() {
         let backend = TestBackend::new(100, 30);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = AppState::new();
-        for tab in [ActiveTab::Aura, ActiveTab::Power, ActiveTab::Fans] {
-            app.tab = tab;
-            terminal.draw(|f| draw(f, &app)).unwrap();
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            app.theme_watcher.set_mode(mode);
+            for tab in [ActiveTab::Aura, ActiveTab::Power, ActiveTab::Fans] {
+                app.tab = tab;
+                terminal.draw(|f| draw(f, &app)).unwrap();
+                let txt = buf_to_string(terminal.backend().buffer());
+                for rounded in ['╭', '╮', '╰', '╯'] {
+                    assert!(
+                        !txt.contains(rounded),
+                        "se encontró borde redondeado '{rounded}' en {mode:?}/{tab:?}"
+                    );
+                }
+                assert!(txt.contains('┌') && txt.contains('┘'));
+            }
         }
     }
 }
