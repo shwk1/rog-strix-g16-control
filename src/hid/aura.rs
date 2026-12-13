@@ -107,25 +107,25 @@ pub struct Rgb {
 impl Rgb {
     pub fn from_hex(hex: &str) -> Result<Self, String> {
         let s = hex.trim().trim_start_matches('#');
-        // Solo ASCII hex: con UTF-8, `&s[0..2]` cae en mitad de un carácter y hace panic.
+        // ASCII hex only: with UTF-8, `&s[0..2]` can land mid-character and panic.
         if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!("Color inválido '{hex}': esperado RRGGBB (ej. ff0033)"));
+            return Err(format!("Invalid color '{hex}': expected RRGGBB (e.g. ff0033)"));
         }
-        let r = u8::from_str_radix(&s[0..2], 16).map_err(|_| format!("Hex inválido '{hex}'"))?;
-        let g = u8::from_str_radix(&s[2..4], 16).map_err(|_| format!("Hex inválido '{hex}'"))?;
-        let b = u8::from_str_radix(&s[4..6], 16).map_err(|_| format!("Hex inválido '{hex}'"))?;
+        let r = u8::from_str_radix(&s[0..2], 16).map_err(|_| format!("Invalid hex '{hex}'"))?;
+        let g = u8::from_str_radix(&s[2..4], 16).map_err(|_| format!("Invalid hex '{hex}'"))?;
+        let b = u8::from_str_radix(&s[4..6], 16).map_err(|_| format!("Invalid hex '{hex}'"))?;
         Ok(Self { r, g, b })
     }
 }
 
-/// `rrggbb` en minúsculas: la forma que acepta `from_hex` y que viaja por el socket.
+/// Lowercase `rrggbb`: the form `from_hex` accepts and that travels over the socket.
 impl std::fmt::Display for Rgb {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
 }
 
-/// Construye el paquete handshake `0x5a` ("ZASUS Tech.Inc.").
+/// Builds the `0x5a` handshake packet ("ZASUS Tech.Inc.").
 pub fn build_init_5a_packet() -> [u8; REPORT_LEN] {
     let mut pkt = [0u8; REPORT_LEN];
     let magic = b"ZASUS Tech.Inc.";
@@ -133,7 +133,7 @@ pub fn build_init_5a_packet() -> [u8; REPORT_LEN] {
     pkt
 }
 
-/// Construye el paquete `0x5a` de brillo del teclado (niveles 0..=3).
+/// Builds the `0x5a` keyboard brightness packet (levels 0..=3).
 pub fn build_brightness_packet(level: u8) -> [u8; REPORT_LEN] {
     let mut pkt = [0u8; REPORT_LEN];
     pkt[0] = 0x5a;
@@ -144,7 +144,7 @@ pub fn build_brightness_packet(level: u8) -> [u8; REPORT_LEN] {
     pkt
 }
 
-/// Construye el paquete `0x5d` de modo y color Aura.
+/// Builds the `0x5d` Aura mode and color packet.
 pub fn build_aura_mode_packet(
     zone: AuraZone,
     mode: AuraMode,
@@ -183,15 +183,15 @@ pub fn build_aura_apply_packet() -> [u8; REPORT_LEN] {
     pkt
 }
 
-/// Paquete HID LampArray `LampArrayControlReport` (Report ID `0x06`).
-/// `autonomous = true` devuelve el control RGB al firmware Aura (`0x5d`).
-/// `autonomous = false` habilita control directo por host (LampArray `0x05`).
+/// HID LampArray packet `LampArrayControlReport` (Report ID `0x06`).
+/// `autonomous = true` returns RGB control to the Aura firmware (`0x5d`).
+/// `autonomous = false` enables direct host control (LampArray `0x05`).
 pub fn build_lamparray_control(autonomous: bool) -> [u8; 2] {
     [0x06, if autonomous { 0x01 } else { 0x00 }]
 }
 
-/// Paquete HID LampArray `LampRangeUpdateReport` (Report ID `0x05`) para pintar un rango de LEDs.
-/// Layout del descriptor `0003:0B05:19B6.0002`:
+/// HID LampArray packet `LampRangeUpdateReport` (Report ID `0x05`) to paint a range of LEDs.
+/// Descriptor layout for `0003:0B05:19B6.0002`:
 /// [0]=0x05, [1]=flags (0x01=UpdateComplete), [2..4]=start_id (u16 LE), [4..6]=end_id (u16 LE),
 /// [6]=R, [7]=G, [8]=B, [9]=Intensity (0xff).
 pub fn build_lamparray_range_update(start_id: u16, end_id: u16, color: Rgb, intensity: u8) -> [u8; 10] {
@@ -200,9 +200,9 @@ pub fn build_lamparray_range_update(start_id: u16, end_id: u16, color: Rgb, inte
     [0x05, 0x01, s[0], s[1], e[0], e[1], color.r, color.g, color.b, intensity]
 }
 
-/// Paquete HID LampArray `LampMultiUpdateReport` (Report ID `0x04`) para pintar hasta 8 LEDs
-/// con colores independientes en una sola operación (teclado + lightbar).
-/// Layout exacto del descriptor `0003:0B05:19B6.0002` (51 bytes):
+/// HID LampArray packet `LampMultiUpdateReport` (Report ID `0x04`) to paint up to 8 LEDs
+/// with independent colors in a single operation (keyboard + lightbar).
+/// Exact descriptor layout for `0003:0B05:19B6.0002` (51 bytes):
 /// [0]=0x04, [1]=lamp_count (1..=8), [2]=flags (0x01=UpdateComplete),
 /// [3..19]=8*u16 LE lamp_ids, [19..51]=8*(R,G,B,Intensity).
 pub fn build_lamparray_multi_update(entries: &[(u16, Rgb, u8)]) -> [u8; 51] {
@@ -233,8 +233,8 @@ pub struct LampLedInfo {
     pub purpose: u32,
 }
 
-/// Consulta `LampAttributesRequestReport` (0x02) + `LampAttributesResponseReport` (0x03)
-/// para inspeccionar posición física (mm) y propósito de cada LED.
+/// Queries `LampAttributesRequestReport` (0x02) + `LampAttributesResponseReport` (0x03)
+/// to inspect each LED's physical position (mm) and purpose.
 pub fn probe_lamparray_leds(count: u16) -> io::Result<Vec<LampLedInfo>> {
     lamparray_leds(&open_role(AsusHidRole::LampArray)?, count)
 }
@@ -264,10 +264,10 @@ fn lamparray_leds(dev: &dyn FeatureIo, count: u16) -> io::Result<Vec<LampLedInfo
     Ok(out)
 }
 
-/// Aplica colores independientes a hasta 8 LEDs vía `LampMultiUpdateReport` (0x04).
+/// Applies independent colors to up to 8 LEDs via `LampMultiUpdateReport` (0x04).
 pub fn set_lamparray_multi(entries: &[(u16, Rgb, u8)]) -> io::Result<usize> {
     if entries.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Sin LEDs para actualizar"));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "No LEDs to update"));
     }
     lamparray_multi(&open_role(AsusHidRole::LampArray)?, entries)
 }
@@ -284,13 +284,13 @@ pub struct LampArrayInfo {
     pub raw_prefix: Vec<u8>,
 }
 
-/// Lee `LampArrayAttributesReport` (Report ID `0x01`) en la interfaz `0002`.
+/// Reads `LampArrayAttributesReport` (Report ID `0x01`) on interface `0002`.
 pub fn probe_lamparray() -> io::Result<LampArrayInfo> {
     lamparray_info(&open_role(AsusHidRole::LampArray)?)
 }
 
 fn lamparray_info(dev: &dyn FeatureIo) -> io::Result<LampArrayInfo> {
-    // Report ID 0x01: 1 byte ID + 2 bytes LampCount + 5*4 bytes atributos = 23 bytes
+    // Report ID 0x01: 1 byte ID + 2 bytes LampCount + 5*4 bytes attributes = 23 bytes
     let mut buf = [0u8; 23];
     let n = dev.get_feature(0x01, &mut buf)?;
     let lamp_count = if n >= 3 {
@@ -304,8 +304,8 @@ fn lamparray_info(dev: &dyn FeatureIo) -> io::Result<LampArrayInfo> {
     })
 }
 
-/// Cambia el modo autónomo de LampArray (`true` = modo Aura `0x5d`, `false` = modo LampArray host).
-/// Sin interfaz LampArray no hay nada que liberar: devuelve Ok.
+/// Switches LampArray autonomous mode (`true` = Aura mode `0x5d`, `false` = host LampArray mode).
+/// Without a LampArray interface there is nothing to release: returns Ok.
 pub fn set_lamparray_autonomous(autonomous: bool) -> io::Result<()> {
     if let Some(dev) = discover_asus_hid()
         .into_iter()
@@ -316,7 +316,7 @@ pub fn set_lamparray_autonomous(autonomous: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Aplica brillo de teclado (0..=3) directamente vía Report ID `0x5a` (sin depender de `asus::kbd_backlight`).
+/// Applies keyboard brightness (0..=3) directly via Report ID `0x5a` (without relying on `asus::kbd_backlight`).
 pub fn set_kbd_brightness(level: u8) -> io::Result<()> {
     let dev = open_role(AsusHidRole::AuraNKey)?;
     let _ = set_lamparray_autonomous(true);
@@ -329,7 +329,7 @@ fn kbd_brightness(dev: &dyn FeatureIo, level: u8) -> io::Result<()> {
     Ok(())
 }
 
-/// Aplica modo/color Aura vía Report ID `0x5d`, liberando primero LampArray (`AutonomousMode=1`).
+/// Applies Aura mode/color via Report ID `0x5d`, releasing LampArray first (`AutonomousMode=1`).
 pub fn set_aura_effect(
     zone: AuraZone,
     mode: AuraMode,
@@ -350,7 +350,7 @@ fn aura_effect(dev: &dyn FeatureIo, mode_pkt: &[u8; REPORT_LEN]) -> io::Result<(
     Ok(())
 }
 
-/// Alternativa directa por HID LampArray (`0x59`): pinta todos los LEDs físicos a un color sólido.
+/// Direct alternative via HID LampArray (`0x59`): paints all physical LEDs a solid color.
 pub fn set_lamparray_solid(color: Rgb, intensity: u8) -> io::Result<u16> {
     lamparray_solid(&open_role(AsusHidRole::LampArray)?, color, intensity)
 }
@@ -358,7 +358,7 @@ pub fn set_lamparray_solid(color: Rgb, intensity: u8) -> io::Result<u16> {
 fn lamparray_solid(dev: &dyn FeatureIo, color: Rgb, intensity: u8) -> io::Result<u16> {
     let lamp_count = lamparray_info(dev)?.lamp_count;
     if lamp_count == 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "LampArray reportó 0 LEDs"));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "LampArray reported 0 LEDs"));
     }
     dev.send_feature(&build_lamparray_control(false))?;
     dev.send_feature(&build_lamparray_range_update(0, lamp_count - 1, color, intensity))?;
@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn from_hex_rejects_non_ascii_without_panic() {
-        // 6 bytes pero 4 caracteres: antes `&s[0..2]` hacía panic y tumbaba el daemon.
+        // 6 bytes but 4 characters: `&s[0..2]` used to panic and take the daemon down.
         assert!(Rgb::from_hex("aééb").is_err());
         assert!(Rgb::from_hex("+f+f+f").is_err());
         assert_eq!(Rgb::from_hex(" #0A0b0C ").unwrap(), Rgb { r: 10, g: 11, b: 12 });
@@ -400,7 +400,7 @@ mod device_tests {
     use crate::sysfs::fake::{FakeRoot, XorShift};
     use std::cell::RefCell;
 
-    /// Dispositivo HID que registra lo enviado y responde get_feature con bytes fijos.
+    /// HID device that records what is sent and answers get_feature with fixed bytes.
     #[derive(Default)]
     struct FakeDev {
         sent: RefCell<Vec<Vec<u8>>>,
@@ -512,7 +512,7 @@ mod device_tests {
         assert!(lamparray_leds(&failing, 1).is_err());
     }
 
-    /// Dispositivo que contesta `get_feature` con bytes y longitud aleatorios, incluso mayor que el buffer.
+    /// Device that answers `get_feature` with random bytes and length, even longer than the buffer.
     struct FuzzDev(RefCell<XorShift>);
 
     impl FeatureIo for FuzzDev {
@@ -521,7 +521,7 @@ mod device_tests {
         }
         fn get_feature(&self, id: u8, buf: &mut [u8]) -> io::Result<usize> {
             let mut rng = self.0.borrow_mut();
-            // Mezcla ceros (cuenta 0), 0xff y ruido para tocar los bordes de `lamp_count`.
+            // Mixes zeros (count 0), 0xff and noise to hit the edges of `lamp_count`.
             let fill = rng.below(3);
             for b in buf.iter_mut() {
                 *b = match fill { 0 => 0, 1 => 0xff, _ => rng.next_u64() as u8 };
@@ -542,7 +542,7 @@ mod device_tests {
                 let leds = lamparray_leds(&dev, count).unwrap();
                 assert!(leds.len() <= count.min(32) as usize);
             }
-            // `lamp_count - 1` solo se evalúa con la cuenta > 0.
+            // `lamp_count - 1` is only evaluated when the count is > 0.
             match lamparray_solid(&dev, c, 9) {
                 Ok(n) => assert!(n > 0),
                 Err(e) => assert_eq!(e.kind(), io::ErrorKind::InvalidData),
@@ -596,7 +596,7 @@ mod device_tests {
         assert_eq!(probe_lamparray_leds(1).unwrap_err().kind(), io::ErrorKind::NotFound);
         assert_eq!(set_lamparray_multi(&[]).unwrap_err().kind(), io::ErrorKind::InvalidInput);
         assert_eq!(set_lamparray_multi(&[(0, c, 1)]).unwrap_err().kind(), io::ErrorKind::NotFound);
-        // Con nodos presentes (archivos regulares) el ioctl falla: el error se propaga.
+        // With nodes present (regular files) the ioctl fails: the error propagates.
         hid(&r, "0003:0B05:19B6.0001", AURA_DESC, Some("hidraw3"));
         hid(&r, "0003:0B05:19B6.0002", LAMP_DESC, Some("hidraw4"));
         assert!(set_lamparray_autonomous(false).is_err());

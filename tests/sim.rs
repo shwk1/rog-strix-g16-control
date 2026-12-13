@@ -1,5 +1,5 @@
-//! Hardware simulado: daemon y `rogctl` contra un árbol falso (`--sys-root`), sin tocar el equipo real.
-//! Cada prueba copia el fixture a un directorio temporal propio: las escrituras no ensucian `tests/fixtures`.
+//! Simulated hardware: daemon and `rogctl` against a fake tree (`--sys-root`), without touching the real machine.
+//! Each test copies the fixture into its own temp directory: writes never dirty `tests/fixtures`.
 
 use std::fs;
 use std::io::Read;
@@ -13,7 +13,7 @@ const DAEMON: &str = env!("CARGO_BIN_EXE_rogd");
 const CTL: &str = env!("CARGO_BIN_EXE_rogctl");
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
-/// Directorio temporal único que se borra al soltarse (solo bajo `temp_dir`, nunca fuera).
+/// Unique temp directory deleted on drop (only under `temp_dir`, never outside it).
 struct Tmp(PathBuf);
 
 impl Tmp {
@@ -47,7 +47,7 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// Raíz falsa copiada del fixture `name` (o vacía si `name` es `None`).
+/// Fake root copied from fixture `name` (or empty if `name` is `None`).
 fn fake_root(tmp: &Tmp, name: Option<&str>) -> PathBuf {
     let root = tmp.join("root");
     match name {
@@ -57,7 +57,7 @@ fn fake_root(tmp: &Tmp, name: Option<&str>) -> PathBuf {
     root
 }
 
-// El archivo manda: gana la ÚLTIMA regla que cumple, así que "juego" va después de "bateria".
+// File order matters: the LAST matching rule wins, so "juego" comes after "bateria".
 const RULES: &str = "\n[[rule]]\nname = \"bateria\"\nac = false\nactions = [\"fan auto\"]\n\n[[rule]]\nname = \"juego\"\nprocess = \"steam\"\nactions = [\"profile set performance\"]\n";
 
 struct Daemon {
@@ -89,8 +89,8 @@ impl Daemon {
         let mut d = Self { child, socket, root: root.to_path_buf(), log };
         let t = Instant::now();
         while UnixStream::connect(&d.socket).is_err() {
-            assert!(d.child.try_wait().unwrap().is_none(), "el daemon murió al arrancar:\n{}", d.log_text());
-            assert!(t.elapsed() < Duration::from_secs(10), "el daemon no abrió el socket:\n{}", d.log_text());
+            assert!(d.child.try_wait().unwrap().is_none(), "the daemon died on startup:\n{}", d.log_text());
+            assert!(t.elapsed() < Duration::from_secs(10), "the daemon never opened the socket:\n{}", d.log_text());
             std::thread::sleep(Duration::from_millis(50));
         }
         d
@@ -100,7 +100,7 @@ impl Daemon {
         fs::read_to_string(&self.log).unwrap_or_default()
     }
 
-    /// `rogctl --sys-root <raíz> --socket <socket> <args>`; (éxito, stdout, stderr).
+    /// `rogctl --sys-root <root> --socket <socket> <args>`; (success, stdout, stderr).
     fn ctl(&self, args: &[&str]) -> (bool, String, String) {
         run_ctl(&self.root, Some(&self.socket), args)
     }
@@ -113,7 +113,7 @@ impl Drop for Daemon {
     }
 }
 
-/// Ejecuta `rogctl` con tope de 10 s: un cuelgue es un fallo, no un test bloqueado.
+/// Runs `rogctl` with a 10 s cap: a hang is a failure, not a blocked test.
 fn run_ctl(root: &Path, socket: Option<&Path>, args: &[&str]) -> (bool, String, String) {
     let mut cmd = Command::new(CTL);
     cmd.args(args).arg("--sys-root").arg(root);
@@ -128,21 +128,21 @@ fn run_ctl(root: &Path, socket: Option<&Path>, args: &[&str]) -> (bool, String, 
         }
         if t.elapsed() > Duration::from_secs(10) {
             let _ = child.kill();
-            panic!("rogctl {args:?} se colgó");
+            panic!("rogctl {args:?} hung");
         }
         std::thread::sleep(Duration::from_millis(20));
     };
     let (mut out, mut err) = (String::new(), String::new());
     child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
     child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
-    assert!(!err.contains("panicked"), "rogctl {args:?} entró en pánico: {err}");
+    assert!(!err.contains("panicked"), "rogctl {args:?} panicked: {err}");
     (status.success(), out, err)
 }
 
 fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
     let t = Instant::now();
     while !cond() {
-        assert!(t.elapsed() < Duration::from_secs(10), "timeout esperando: {what}");
+        assert!(t.elapsed() < Duration::from_secs(10), "timed out waiting for: {what}");
         std::thread::sleep(Duration::from_millis(200));
     }
 }
@@ -172,22 +172,22 @@ fn g614pr_daemon_and_cli_on_fake_hardware() {
     assert!(ok, "{err}");
     assert_eq!(read(&root, "sys/class/power_supply/BAT0/charge_control_end_threshold"), "70");
 
-    // `fan auto` y `rules`: OK o "no soportado", nunca pánico ni cuelgue.
+    // `fan auto` and `rules`: OK or "not supported", never a panic or a hang.
     for args in [&["fan", "auto"][..], &["rules"][..]] {
         let (ok, _, err) = d.ctl(args);
         assert!(ok || err.contains("not supported"), "{args:?}: {err}");
     }
 
-    // Cargador desenchufado: el sondeo (cada 3 s) aplica el perfil de batería.
+    // Charger unplugged: the poll (every 3 s) applies the battery profile.
     fs::write(root.join("sys/class/power_supply/ADP0/online"), "0\n").unwrap();
-    wait_for("perfil de batería", || read(&root, PROFILE) == "quiet");
+    wait_for("battery profile", || read(&root, PROFILE) == "quiet");
 
-    // Proceso `steam` falso: la regla "juego" pasa a activa.
+    // Fake `steam` process: the "juego" rule becomes active.
     fs::create_dir_all(root.join("proc/4242")).unwrap();
     fs::write(root.join("proc/4242/comm"), "steam\n").unwrap();
-    wait_for("regla juego", || d.ctl(&["rules"]).1.contains("activa: juego"));
+    wait_for("juego rule", || d.ctl(&["rules"]).1.contains("active: juego"));
 
-    // El fixture original sigue intacto.
+    // The original fixture stays untouched.
     let orig = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/G614PR");
     assert_eq!(read(&orig, "sys/class/power_supply/ADP0/online"), "1");
     assert_ne!(read(&orig, PROFILE), "quiet");
@@ -232,7 +232,7 @@ fn probe_dump_roundtrips_as_a_sys_root() {
     let (_, a, _) = run_ctl(&root, None, &["caps"]);
     let (_, b, _) = run_ctl(&dump, None, &["caps"]);
     assert_eq!(a, b);
-    // Un destino con contenido se rechaza.
+    // A non-empty destination is rejected.
     let (ok, _, err) = run_ctl(&root, None, &["probe", "--dump", dump.to_str().unwrap()]);
-    assert!(!ok && err.contains("no está vacío"), "{err}");
+    assert!(!ok && err.contains("not empty"), "{err}");
 }

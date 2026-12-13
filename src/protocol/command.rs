@@ -8,9 +8,9 @@ use crate::sysfs::fans::{FanChannel, FanCurve};
 use crate::sysfs::profile::PlatformProfile;
 use crate::sysfs::{armoury, battery, fans, profile};
 
-const USO_POWER_SET: &str = "Uso: power set <atributo de asus-armoury, ver `rogctl caps`> <valor>";
-const USO_FAN: &str = "Uso: fan auto | fan set <cpu|gpu|mid> <t1:p1,...,t8:p8>";
-const USO_AURA: &str = "Uso: aura brightness <0..3> | aura color <RRGGBB> [modo] [vel] [zona] | aura lamparray <RRGGBB> | aura leds <id:RRGGBB,...> | aura autonomous <on|off>";
+const USO_POWER_SET: &str = "Usage: power set <attribute of asus-armoury, see `rogctl caps`> <value>";
+const USO_FAN: &str = "Usage: fan auto | fan set <cpu|gpu|mid> <t1:p1,...,t8:p8>";
+const USO_AURA: &str = "Usage: aura brightness <0..3> | aura color <RRGGBB> [mode] [speed] [zone] | aura lamparray <RRGGBB> | aura leds <id:RRGGBB,...> | aura autonomous <on|off>";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MuxMode {
@@ -27,23 +27,23 @@ impl MuxMode {
     }
 }
 
-/// Hueco de `state.json` donde el daemon guarda el último comando para reaplicarlo tras reiniciar o suspender.
+/// Slot in `state.json` where the daemon stores the last command so it can reapply it after a reboot or suspend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PersistSlot {
     Brightness,
     Aura,
 }
 
-/// Comando del protocolo del daemon. El texto se parsea una sola vez aquí; `Display` da la forma canónica
-/// que viaja por el socket y se guarda en `state.json`, y `parse(cmd.to_string()) == cmd`.
+/// Daemon protocol command. The text is parsed once here; `Display` gives the canonical form
+/// that travels over the socket and is saved in `state.json`, and `parse(cmd.to_string()) == cmd`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Status,
-    /// Qué expone este equipo (ver `caps::Capabilities`).
+    /// What this machine exposes (see `caps::Capabilities`).
     Caps,
-    /// Solo lo atiende el daemon: reaplica el estado guardado.
+    /// Handled only by the daemon: reapplies the saved state.
     Restore,
-    /// Solo lo atiende el daemon: regla automática activa y lista de reglas.
+    /// Handled only by the daemon: active automatic rule and rule list.
     Rules,
     ProfileGet,
     ProfileNext,
@@ -62,14 +62,14 @@ pub enum Command {
 }
 
 impl Command {
-    /// Consultas sin efecto en el hardware. El daemon no las registra (la TUI las sondea cada pocos segundos)
-    /// y no valen como acción de regla.
+    /// Queries with no effect on the hardware. The daemon does not log them (the TUI polls them every few seconds)
+    /// and they are not valid as a rule action.
     pub fn is_query(&self) -> bool {
         matches!(self, Self::Status | Self::Caps | Self::Rules | Self::ProfileGet | Self::MuxGet)
     }
 
-    /// Parseo estricto: un opcional ausente toma su valor por defecto, pero uno mal escrito o
-    /// un argumento de más es error (antes `aura color ff0033 breath` se aplicaba como `static`).
+    /// Strict parsing: a missing optional takes its default value, but a misspelled one or
+    /// an extra argument is an error (`aura color ff0033 breath` used to be applied as `static`).
     pub fn parse(line: &str) -> Result<Self, String> {
         let mut t = line.split_whitespace();
         let cmd = Self::parse_tokens(&mut t)?;
@@ -77,12 +77,12 @@ impl Command {
         if rest.is_empty() {
             Ok(cmd)
         } else {
-            Err(format!("Sobran argumentos: '{}'", rest.join(" ")))
+            Err(format!("Unexpected extra arguments: '{}'", rest.join(" ")))
         }
     }
 
     fn parse_tokens<'a>(t: &mut impl Iterator<Item = &'a str>) -> Result<Self, String> {
-        let head = t.next().ok_or("Comando vacío")?;
+        let head = t.next().ok_or("Empty command")?;
         Ok(match head {
             "status" => Self::Status,
             "caps" => Self::Caps,
@@ -92,53 +92,53 @@ impl Command {
                 None | Some("get") => Self::ProfileGet,
                 Some("next") => Self::ProfileNext,
                 Some("set") => {
-                    let raw = t.next().ok_or("Uso: profile set <quiet|balanced|performance>")?;
+                    let raw = t.next().ok_or("Usage: profile set <quiet|balanced|performance>")?;
                     Self::ProfileSet(
                         PlatformProfile::from_str(raw).ok_or_else(|| format!("Invalid profile '{raw}'"))?,
                     )
                 }
-                Some(other) => return Err(format!("Subcomando profile desconocido: {other}")),
+                Some(other) => return Err(format!("Unknown profile subcommand: {other}")),
             },
             "battery" => match t.next() {
                 Some("limit") => Self::BatteryLimit(
                     t.next()
-                        .ok_or("Uso: battery limit <40..100>")?
+                        .ok_or("Usage: battery limit <40..100>")?
                         .parse()
-                        .map_err(|_| "Límite de batería inválido")?,
+                        .map_err(|_| "Invalid battery limit")?,
                 ),
-                _ => return Err("Uso: battery limit <40..100>".into()),
+                _ => return Err("Usage: battery limit <40..100>".into()),
             },
             "power" => match t.next() {
                 Some("set") => {
                     let attr = t.next().ok_or(USO_POWER_SET)?.to_string();
                     let value = t
                         .next()
-                        .ok_or("Falta el valor numérico")?
+                        .ok_or("Missing numeric value")?
                         .parse()
-                        .map_err(|_| "Valor entero inválido")?;
+                        .map_err(|_| "Invalid integer value")?;
                     Self::PowerSet { attr, value }
                 }
-                _ => return Err("Uso: power set <atributo> <valor>".into()),
+                _ => return Err("Usage: power set <attribute> <value>".into()),
             },
             "mux" => match t.next() {
                 None | Some("get" | "status") => Self::MuxGet,
                 Some("set") => {
-                    let mode = t.next().ok_or("Uso: mux set <dedicated|hybrid|0|1>")?;
+                    let mode = t.next().ok_or("Usage: mux set <dedicated|hybrid|0|1>")?;
                     Self::MuxSet(match mode.to_ascii_lowercase().as_str() {
                         "0" | "dedicated" | "dgpu" => MuxMode::Dedicated,
                         "1" | "hybrid" | "optimus" => MuxMode::Hybrid,
-                        _ => return Err("Valor MUX inválido: usa dedicated (0) o hybrid (1)".into()),
+                        _ => return Err("Invalid MUX value: use dedicated (0) or hybrid (1)".into()),
                     })
                 }
-                Some(other) => return Err(format!("Subcomando mux desconocido: {other}")),
+                Some(other) => return Err(format!("Unknown mux subcommand: {other}")),
             },
             "fan" => match t.next() {
                 Some("auto") => Self::FanAuto,
                 Some("set") => {
-                    let ch_s = t.next().ok_or("Uso: fan set <cpu|gpu|mid> <t1:p1,...,t8:p8>")?;
-                    let spec = t.next().ok_or("Falta especificación de 8 puntos temp:pct")?;
+                    let ch_s = t.next().ok_or("Usage: fan set <cpu|gpu|mid> <t1:p1,...,t8:p8>")?;
+                    let spec = t.next().ok_or("Missing spec of 8 temp:pct points")?;
                     let ch = FanChannel::from_str(ch_s)
-                        .ok_or_else(|| format!("Canal inválido '{ch_s}' (usa cpu, gpu o mid)"))?;
+                        .ok_or_else(|| format!("Invalid channel '{ch_s}' (use cpu, gpu or mid)"))?;
                     Self::FanSet(fans::parse_curve_spec(ch, spec)?)
                 }
                 _ => return Err(USO_FAN.into()),
@@ -147,61 +147,61 @@ impl Command {
                 Some("brightness") => {
                     let lvl: u8 = t
                         .next()
-                        .ok_or("Uso: aura brightness <0..3>")?
+                        .ok_or("Usage: aura brightness <0..3>")?
                         .parse()
-                        .map_err(|_| "Nivel de brillo inválido (0..3)")?;
+                        .map_err(|_| "Invalid brightness level (0..3)")?;
                     if lvl > 3 {
-                        return Err("Nivel de brillo inválido (0..3)".into());
+                        return Err("Invalid brightness level (0..3)".into());
                     }
                     Self::AuraBrightness(lvl)
                 }
                 Some("autonomous") => Self::AuraAutonomous(match t.next() {
                     Some("on" | "1" | "true") => true,
                     Some("off" | "0" | "false") => false,
-                    _ => return Err("Uso: aura autonomous <on|off>".into()),
+                    _ => return Err("Usage: aura autonomous <on|off>".into()),
                 }),
                 Some("lamparray") => {
                     let color =
-                        Rgb::from_hex(t.next().ok_or("Uso: aura lamparray <RRGGBB> [intensidad 0..255]")?)?;
-                    let intensity = optional(t.next(), |s| s.parse().ok(), "Intensidad inválida", 255)?;
+                        Rgb::from_hex(t.next().ok_or("Usage: aura lamparray <RRGGBB> [intensity 0..255]")?)?;
+                    let intensity = optional(t.next(), |s| s.parse().ok(), "Invalid intensity", 255)?;
                     Self::AuraLampArray { color, intensity }
                 }
                 Some("leds") => {
                     let spec = t
                         .next()
-                        .ok_or("Uso: aura leds <id:RRGGBB,id:RRGGBB,...> (ej. 0:ff0000,4:00ffcc)")?;
+                        .ok_or("Usage: aura leds <id:RRGGBB,id:RRGGBB,...> (e.g. 0:ff0000,4:00ffcc)")?;
                     let mut leds = Vec::new();
                     for part in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                         let (id_s, hex) = part
                             .split_once(':')
-                            .ok_or_else(|| format!("Formato inválido '{part}', esperado id:RRGGBB"))?;
+                            .ok_or_else(|| format!("Invalid format '{part}', expected id:RRGGBB"))?;
                         let id: u16 = id_s
                             .trim()
                             .parse()
-                            .map_err(|_| format!("ID de LED inválido '{id_s}'"))?;
+                            .map_err(|_| format!("Invalid LED ID '{id_s}'"))?;
                         leds.push((id, Rgb::from_hex(hex)?));
                     }
                     if leds.is_empty() {
-                        return Err("Sin LEDs para actualizar".into());
+                        return Err("No LEDs to update".into());
                     }
                     Self::AuraLeds(leds)
                 }
                 Some("color") => {
                     let color = Rgb::from_hex(t.next().ok_or(
-                        "Uso: aura color <RRGGBB> [static|breathe|cycle|wave|pulse] [low|med|high] [all|key1..key4|lightbar]",
+                        "Usage: aura color <RRGGBB> [static|breathe|cycle|wave|pulse] [low|med|high] [all|key1..key4|lightbar]",
                     )?)?;
-                    let mode = optional(t.next(), AuraMode::from_str, "Modo Aura inválido", AuraMode::Static)?;
-                    let speed = optional(t.next(), AuraSpeed::from_str, "Velocidad inválida", AuraSpeed::Med)?;
-                    let zone = optional(t.next(), AuraZone::from_str, "Zona Aura inválida", AuraZone::All)?;
+                    let mode = optional(t.next(), AuraMode::from_str, "Invalid Aura mode", AuraMode::Static)?;
+                    let speed = optional(t.next(), AuraSpeed::from_str, "Invalid speed", AuraSpeed::Med)?;
+                    let zone = optional(t.next(), AuraZone::from_str, "Invalid Aura zone", AuraZone::All)?;
                     Self::AuraColor { color, mode, speed, zone }
                 }
                 _ => return Err(USO_AURA.into()),
             },
-            other => return Err(format!("Comando desconocido: '{other}'")),
+            other => return Err(format!("Unknown command: '{other}'")),
         })
     }
 
-    /// Qué hueco de `state.json` actualiza este comando tras aplicarse con éxito.
+    /// Which `state.json` slot this command updates after it is applied successfully.
     pub fn persist_slot(&self) -> Option<PersistSlot> {
         match self {
             Self::AuraBrightness(_) => Some(PersistSlot::Brightness),
@@ -210,9 +210,9 @@ impl Command {
         }
     }
 
-    /// Aplica el comando al hardware (lo comparten el daemon y el modo directo de `rogctl`).
+    /// Applies the command to the hardware (shared by the daemon and `rogctl` direct mode).
     pub fn execute(&self) -> Result<String, String> {
-        // Un nodo ausente en sysfs/hidraw casi siempre es hardware que este modelo no tiene.
+        // A missing sysfs/hidraw node almost always means hardware this model does not have.
         let e = |err: std::io::Error| match err.kind() {
             std::io::ErrorKind::NotFound => format!("not supported on this machine ({err})"),
             _ => err.to_string(),
@@ -220,22 +220,22 @@ impl Command {
         match self {
             Self::Status => Ok(super::format_status()),
             Self::Caps => Ok(crate::caps::Capabilities::detect().to_text()),
-            Self::Restore => Err("restore requiere el daemon rogd".into()),
-            Self::Rules => Err("rules requiere el daemon rogd".into()),
+            Self::Restore => Err("restore requires the rogd daemon".into()),
+            Self::Rules => Err("rules requires the rogd daemon".into()),
             Self::ProfileGet => profile::read_profile().map(|p| p.as_str().to_string()).map_err(e),
             Self::ProfileNext => {
                 let p = profile::cycle_profile().map_err(e)?;
                 let _ = fans::enable_custom_curves();
-                Ok(format!("Perfil cambiado a: {}", p.as_str()))
+                Ok(format!("Profile changed to: {}", p.as_str()))
             }
             Self::ProfileSet(p) => {
                 profile::set_profile(*p).map_err(e)?;
                 let _ = fans::enable_custom_curves();
-                Ok(format!("Perfil aplicado: {}", p.as_str()))
+                Ok(format!("Profile applied: {}", p.as_str()))
             }
             Self::BatteryLimit(v) => {
                 battery::set_charge_limit(*v).map_err(e)?;
-                Ok(format!("Límite de carga ajustado a {v}%"))
+                Ok(format!("Charge limit set to {v}%"))
             }
             Self::PowerSet { attr, value } => {
                 armoury::write_attr(attr, *value).map_err(e)?;
@@ -251,19 +251,19 @@ impl Command {
             }
             Self::MuxSet(mode) => {
                 armoury::write_attr("gpu_mux_mode", *mode as i32).map_err(e)?;
-                Ok(format!("gpu_mux_mode = {} (requiere reinicio para surtir efecto)", *mode as i32))
+                Ok(format!("gpu_mux_mode = {} (requires a reboot to take effect)", *mode as i32))
             }
             Self::FanAuto => {
                 fans::reset_fans_auto().map_err(e)?;
-                Ok("Ventiladores devueltos al control automático del EC".into())
+                Ok("Fans returned to automatic EC control".into())
             }
             Self::FanSet(curve) => {
                 fans::write_fan_curve(curve).map_err(e)?;
-                Ok(format!("Curva aplicada a ventilador {}", curve.channel.label()))
+                Ok(format!("Curve applied to fan {}", curve.channel.label()))
             }
             Self::AuraBrightness(lvl) => {
                 set_kbd_brightness(*lvl).map_err(e)?;
-                Ok(format!("Brillo de teclado ajustado a {lvl}/3 vía HID 0x5a"))
+                Ok(format!("Keyboard brightness set to {lvl}/3 via HID 0x5a"))
             }
             Self::AuraAutonomous(on) => {
                 set_lamparray_autonomous(*on).map_err(e)?;
@@ -271,22 +271,22 @@ impl Command {
             }
             Self::AuraLampArray { color, intensity } => {
                 let count = set_lamparray_solid(*color, *intensity).map_err(e)?;
-                Ok(format!("LampArray aplicado a {count} LEDs: #{color} (intensidad {intensity})"))
+                Ok(format!("LampArray applied to {count} LEDs: #{color} (intensity {intensity})"))
             }
             Self::AuraLeds(leds) => {
                 let entries: Vec<(u16, Rgb, u8)> = leds.iter().map(|&(id, c)| (id, c, 255)).collect();
                 let n = set_lamparray_multi(&entries).map_err(e)?;
-                Ok(format!("LampArray multi-LED aplicado a {n} LEDs"))
+                Ok(format!("LampArray multi-LED applied to {n} LEDs"))
             }
             Self::AuraColor { color, mode, speed, zone } => {
                 set_aura_effect(*zone, *mode, *color, Rgb { r: 0, g: 0, b: 0 }, *speed).map_err(e)?;
-                Ok(format!("Aura aplicado: #{color} modo={mode:?} vel={speed:?} zona={zone:?}"))
+                Ok(format!("Aura applied: #{color} mode={mode:?} speed={speed:?} zone={zone:?}"))
             }
         }
     }
 }
 
-/// Argumento opcional: ausente -> `default`; presente pero inválido -> error con el texto recibido.
+/// Optional argument: missing -> `default`; present but invalid -> error with the received text.
 fn optional<T>(tok: Option<&str>, parse: impl Fn(&str) -> Option<T>, what: &str, default: T) -> Result<T, String> {
     match tok {
         None => Ok(default),
@@ -382,7 +382,7 @@ mod tests {
             assert_eq!(cmd.to_string(), line);
             assert_eq!(Command::parse(&cmd.to_string()), Ok(cmd));
         }
-        // Alias y opcionales ausentes se normalizan a la forma canónica.
+        // Aliases and missing optionals are normalized to the canonical form.
         for (alias, canon) in [
             ("profile", "profile get"),
             ("  profile   set turbo ", "profile set performance"),
@@ -401,7 +401,7 @@ mod tests {
         }
     }
 
-    /// Fuzz determinista: `parse` nunca hace panic y lo que parsea sobrevive a `to_string` + `parse`.
+    /// Deterministic fuzz: `parse` never panics and whatever it parses survives `to_string` + `parse`.
     #[test]
     fn fuzz_parse_never_panics_and_roundtrips() {
         const SEEDS: &[&str] = &[
@@ -437,17 +437,17 @@ mod tests {
             }
             let line: String = line.into_iter().collect();
             let parsed = std::panic::catch_unwind(|| Command::parse(&line))
-                .unwrap_or_else(|_| panic!("Command::parse hizo panic con {line:?}"));
+                .unwrap_or_else(|_| panic!("Command::parse panicked on {line:?}"));
             if let Ok(cmd) = parsed {
                 let canon = cmd.to_string();
-                assert!(!canon.contains('\n'), "forma canónica con salto de línea: {line:?}");
+                assert!(!canon.contains('\n'), "canonical form with newline: {line:?}");
                 assert_eq!(Command::parse(&canon), Ok(cmd), "{line:?} -> {canon:?}");
                 ok += 1;
                 seen.insert(canon.split(' ').next().unwrap_or("").to_string());
             }
         }
-        // Que el fuzz llegue a comandos válidos de varias familias, no solo a errores.
-        assert!(ok > 500 && seen.len() >= 6, "cobertura pobre: {ok} válidos, familias {seen:?}");
+        // The fuzz must reach valid commands from several families, not only errors.
+        assert!(ok > 500 && seen.len() >= 6, "poor coverage: {ok} valid, families {seen:?}");
     }
 
     #[test]
@@ -462,18 +462,18 @@ mod tests {
     #[test]
     fn strict_parse_rejects_typos_and_leftovers() {
         let err = |line: &str| Command::parse(line).unwrap_err();
-        assert_eq!(err(""), "Comando vacío");
-        assert_eq!(err("   "), "Comando vacío");
-        assert_eq!(err("aura color 00ff00 breath"), "Modo Aura inválido 'breath'");
-        assert_eq!(err("aura color 00ff00 static rapido"), "Velocidad inválida 'rapido'");
-        assert_eq!(err("aura color 00ff00 static low teclado"), "Zona Aura inválida 'teclado'");
-        assert_eq!(err("aura lamparray ff0000 999"), "Intensidad inválida '999'");
-        assert_eq!(err("aura brightness 4"), "Nivel de brillo inválido (0..3)");
-        // Antes el espacio tras la coma hacía que el LED 4 se perdiera en silencio.
-        assert_eq!(err("aura leds 0:ff0000, 4:00ff00"), "Sobran argumentos: '4:00ff00'");
-        assert_eq!(err("profile get ya"), "Sobran argumentos: 'ya'");
-        assert_eq!(err("mux toggle"), "Subcomando mux desconocido: toggle");
-        assert_eq!(err("restore all now"), "Sobran argumentos: 'all now'");
+        assert_eq!(err(""), "Empty command");
+        assert_eq!(err("   "), "Empty command");
+        assert_eq!(err("aura color 00ff00 breath"), "Invalid Aura mode 'breath'");
+        assert_eq!(err("aura color 00ff00 static rapid"), "Invalid speed 'rapid'");
+        assert_eq!(err("aura color 00ff00 static low keyboard"), "Invalid Aura zone 'keyboard'");
+        assert_eq!(err("aura lamparray ff0000 999"), "Invalid intensity '999'");
+        assert_eq!(err("aura brightness 4"), "Invalid brightness level (0..3)");
+        // Previously the space after the comma made LED 4 get lost silently.
+        assert_eq!(err("aura leds 0:ff0000, 4:00ff00"), "Unexpected extra arguments: '4:00ff00'");
+        assert_eq!(err("profile get ya"), "Unexpected extra arguments: 'ya'");
+        assert_eq!(err("mux toggle"), "Unknown mux subcommand: toggle");
+        assert_eq!(err("restore all now"), "Unexpected extra arguments: 'all now'");
     }
 
     #[test]
@@ -491,8 +491,8 @@ mod tests {
     #[test]
     fn restore_needs_the_daemon() {
         let _r = FakeRoot::new();
-        assert_eq!(run("restore"), Err("restore requiere el daemon rogd".into()));
-        assert_eq!(run("rules"), Err("rules requiere el daemon rogd".into()));
+        assert_eq!(run("restore"), Err("restore requires the rogd daemon".into()));
+        assert_eq!(run("rules"), Err("rules requires the rogd daemon".into()));
     }
 
     #[test]
@@ -500,16 +500,16 @@ mod tests {
         let r = laptop();
         assert_eq!(run("profile"), Ok("performance".into()));
         assert_eq!(run("profile get"), Ok("performance".into()));
-        assert_eq!(run("profile next"), Ok("Perfil cambiado a: quiet".into()));
+        assert_eq!(run("profile next"), Ok("Profile changed to: quiet".into()));
         assert_eq!(r.read(&format!("{CURVE}/pwm2_enable")), "1\n");
-        assert_eq!(run("profile set balanced"), Ok("Perfil aplicado: balanced".into()));
+        assert_eq!(run("profile set balanced"), Ok("Profile applied: balanced".into()));
         assert_eq!(r.read(PROFILE), "balanced\n");
         r.write(&format!("{CURVE}/pwm3_enable"), "2\n");
         run("profile set turbo").unwrap();
         assert_eq!(r.read(&format!("{CURVE}/pwm3_enable")), "1\n");
-        assert_eq!(run("profile set"), Err("Uso: profile set <quiet|balanced|performance>".into()));
+        assert_eq!(run("profile set"), Err("Usage: profile set <quiet|balanced|performance>".into()));
         assert_eq!(run("profile set max"), Err("Invalid profile 'max'".into()));
-        assert_eq!(run("profile foo"), Err("Subcomando profile desconocido: foo".into()));
+        assert_eq!(run("profile foo"), Err("Unknown profile subcommand: foo".into()));
         let _bare = FakeRoot::new();
         assert!(run("profile get").is_err());
         assert!(run("profile next").is_err());
@@ -519,31 +519,31 @@ mod tests {
     #[test]
     fn battery_power_and_mux_commands() {
         let r = laptop();
-        assert_eq!(run("battery limit 60"), Ok("Límite de carga ajustado a 60%".into()));
+        assert_eq!(run("battery limit 60"), Ok("Charge limit set to 60%".into()));
         assert_eq!(r.read("/sys/class/power_supply/BAT0/charge_control_end_threshold"), "60\n");
-        assert_eq!(run("battery limit"), Err("Uso: battery limit <40..100>".into()));
-        assert_eq!(run("battery limit x"), Err("Límite de batería inválido".into()));
-        assert!(run("battery limit 30").unwrap_err().contains("fuera de rango"));
-        assert_eq!(run("battery"), Err("Uso: battery limit <40..100>".into()));
+        assert_eq!(run("battery limit"), Err("Usage: battery limit <40..100>".into()));
+        assert_eq!(run("battery limit x"), Err("Invalid battery limit".into()));
+        assert!(run("battery limit 30").unwrap_err().contains("outside safe range"));
+        assert_eq!(run("battery"), Err("Usage: battery limit <40..100>".into()));
 
         assert_eq!(run("power set ppt_pl1_spl 100"), Ok("ppt_pl1_spl = 100".into()));
         assert_eq!(r.read(&format!("{ARM}/ppt_pl1_spl/current_value")), "100\n");
-        assert!(run("power set ppt_pl1_spl 500").unwrap_err().contains("mayor que el máximo"));
-        assert!(run("power set ../../x 1").unwrap_err().contains("Atributo inválido"));
-        assert!(run("power set").unwrap_err().starts_with("Uso: power set <atributo"));
-        assert_eq!(run("power set ppt_pl1_spl"), Err("Falta el valor numérico".into()));
-        assert_eq!(run("power set ppt_pl1_spl x"), Err("Valor entero inválido".into()));
-        assert_eq!(run("power"), Err("Uso: power set <atributo> <valor>".into()));
+        assert!(run("power set ppt_pl1_spl 500").unwrap_err().contains("above the allowed maximum"));
+        assert!(run("power set ../../x 1").unwrap_err().contains("Invalid attribute"));
+        assert!(run("power set").unwrap_err().starts_with("Usage: power set <attribute"));
+        assert_eq!(run("power set ppt_pl1_spl"), Err("Missing numeric value".into()));
+        assert_eq!(run("power set ppt_pl1_spl x"), Err("Invalid integer value".into()));
+        assert_eq!(run("power"), Err("Usage: power set <attribute> <value>".into()));
 
         assert_eq!(run("mux"), Ok("gpu_mux_mode = 1 (hybrid/Optimus)".into()));
-        assert_eq!(run("mux set dGPU"), Ok("gpu_mux_mode = 0 (requiere reinicio para surtir efecto)".into()));
+        assert_eq!(run("mux set dGPU"), Ok("gpu_mux_mode = 0 (requires a reboot to take effect)".into()));
         assert_eq!(run("mux status"), Ok("gpu_mux_mode = 0 (dedicated/dGPU)".into()));
         for (m, v) in [("0", "0"), ("dedicated", "0"), ("1", "1"), ("hybrid", "1"), ("optimus", "1")] {
             run(&format!("mux set {m}")).unwrap();
             assert_eq!(r.read(&format!("{ARM}/gpu_mux_mode/current_value")), format!("{v}\n"), "{m}");
         }
-        assert_eq!(run("mux set 2"), Err("Valor MUX inválido: usa dedicated (0) o hybrid (1)".into()));
-        assert_eq!(run("mux set"), Err("Uso: mux set <dedicated|hybrid|0|1>".into()));
+        assert_eq!(run("mux set 2"), Err("Invalid MUX value: use dedicated (0) or hybrid (1)".into()));
+        assert_eq!(run("mux set"), Err("Usage: mux set <dedicated|hybrid|0|1>".into()));
         let _bare = FakeRoot::new();
         assert!(run("mux").is_err());
         assert!(run("mux set 1").is_err());
@@ -553,16 +553,16 @@ mod tests {
     fn fan_commands() {
         let r = laptop();
         r.write(&format!("{CURVE}/pwm1_enable"), "1\n");
-        assert_eq!(run("fan auto"), Ok("Ventiladores devueltos al control automático del EC".into()));
+        assert_eq!(run("fan auto"), Ok("Fans returned to automatic EC control".into()));
         assert_eq!(r.read(&format!("{CURVE}/pwm1_enable")), "2\n");
         let spec = "30:0,45:0,55:10,65:25,75:45,82:65,88:85,93:100";
-        assert_eq!(run(&format!("fan set gpu {spec}")), Ok("Curva aplicada a ventilador gpu".into()));
+        assert_eq!(run(&format!("fan set gpu {spec}")), Ok("Curve applied to fan gpu".into()));
         assert_eq!(r.read(&format!("{CURVE}/pwm2_auto_point8_temp")), "93\n");
         assert_eq!(r.read(&format!("{CURVE}/pwm2_enable")), "1\n");
-        assert_eq!(run("fan set"), Err("Uso: fan set <cpu|gpu|mid> <t1:p1,...,t8:p8>".into()));
-        assert_eq!(run("fan set cpu"), Err("Falta especificación de 8 puntos temp:pct".into()));
-        assert_eq!(run(&format!("fan set gpx {spec}")), Err("Canal inválido 'gpx' (usa cpu, gpu o mid)".into()));
-        assert!(run("fan set cpu 1:2").unwrap_err().contains("8 puntos"));
+        assert_eq!(run("fan set"), Err("Usage: fan set <cpu|gpu|mid> <t1:p1,...,t8:p8>".into()));
+        assert_eq!(run("fan set cpu"), Err("Missing spec of 8 temp:pct points".into()));
+        assert_eq!(run(&format!("fan set gpx {spec}")), Err("Invalid channel 'gpx' (use cpu, gpu or mid)".into()));
+        assert!(run("fan set cpu 1:2").unwrap_err().contains("exactly 8"));
         assert_eq!(run("fan"), Err(USO_FAN.into()));
         let _bare = FakeRoot::new();
         assert!(run("fan auto").is_err());
@@ -574,7 +574,7 @@ mod tests {
         let _r = FakeRoot::new();
         let nf = |c: &str| {
             let e = run(c).unwrap_err();
-            assert!(e.contains("no encontrada"), "{c}: {e}");
+            assert!(e.contains("not found"), "{c}: {e}");
         };
         nf("aura brightness 2");
         nf("aura lamparray ff0000");
@@ -583,22 +583,22 @@ mod tests {
         nf("aura color 00ff00 wave high lightbar");
         assert_eq!(run("aura autonomous on"), Ok("LampArray AutonomousMode = true".into()));
         assert_eq!(run("aura autonomous 0"), Ok("LampArray AutonomousMode = false".into()));
-        assert_eq!(run("aura autonomous"), Err("Uso: aura autonomous <on|off>".into()));
-        assert_eq!(run("aura autonomous quizas"), Err("Uso: aura autonomous <on|off>".into()));
-        assert_eq!(run("aura brightness"), Err("Uso: aura brightness <0..3>".into()));
-        assert_eq!(run("aura brightness alto"), Err("Nivel de brillo inválido (0..3)".into()));
-        assert_eq!(run("aura lamparray"), Err("Uso: aura lamparray <RRGGBB> [intensidad 0..255]".into()));
-        assert!(run("aura lamparray zz").unwrap_err().starts_with("Color inválido"));
-        assert!(run("aura leds").unwrap_err().starts_with("Uso: aura leds"));
-        assert_eq!(run("aura leds 0-ff0000"), Err("Formato inválido '0-ff0000', esperado id:RRGGBB".into()));
-        assert_eq!(run("aura leds x:ff0000"), Err("ID de LED inválido 'x'".into()));
-        assert!(run("aura leds 0:fff").unwrap_err().starts_with("Color inválido"));
-        assert_eq!(run("aura leds ,"), Err("Sin LEDs para actualizar".into()));
-        assert!(run("aura color").unwrap_err().starts_with("Uso: aura color <RRGGBB>"));
-        assert!(run("aura color 12").unwrap_err().starts_with("Color inválido"));
+        assert_eq!(run("aura autonomous"), Err("Usage: aura autonomous <on|off>".into()));
+        assert_eq!(run("aura autonomous quizas"), Err("Usage: aura autonomous <on|off>".into()));
+        assert_eq!(run("aura brightness"), Err("Usage: aura brightness <0..3>".into()));
+        assert_eq!(run("aura brightness high"), Err("Invalid brightness level (0..3)".into()));
+        assert_eq!(run("aura lamparray"), Err("Usage: aura lamparray <RRGGBB> [intensity 0..255]".into()));
+        assert!(run("aura lamparray zz").unwrap_err().starts_with("Invalid color"));
+        assert!(run("aura leds").unwrap_err().starts_with("Usage: aura leds"));
+        assert_eq!(run("aura leds 0-ff0000"), Err("Invalid format '0-ff0000', expected id:RRGGBB".into()));
+        assert_eq!(run("aura leds x:ff0000"), Err("Invalid LED ID 'x'".into()));
+        assert!(run("aura leds 0:fff").unwrap_err().starts_with("Invalid color"));
+        assert_eq!(run("aura leds ,"), Err("No LEDs to update".into()));
+        assert!(run("aura color").unwrap_err().starts_with("Usage: aura color <RRGGBB>"));
+        assert!(run("aura color 12").unwrap_err().starts_with("Invalid color"));
         assert_eq!(run("aura"), Err(USO_AURA.into()));
         assert_eq!(run("aura rgb"), Err(USO_AURA.into()));
-        assert_eq!(run("reboot now"), Err("Comando desconocido: 'reboot'".into()));
+        assert_eq!(run("reboot now"), Err("Unknown command: 'reboot'".into()));
     }
 
     #[test]
@@ -606,10 +606,10 @@ mod tests {
         let r = FakeRoot::new();
         hid(&r, "0003:0B05:19B6.0001", AURA_DESC, Some("hidraw3"));
         hid(&r, "0003:0B05:19B6.0002", LAMP_DESC, Some("hidraw4"));
-        // Nodos de archivo regular: el ioctl falla y el error del kernel llega al cliente.
+        // Regular file nodes: the ioctl fails and the kernel error reaches the client.
         for c in ["aura brightness 1", "aura lamparray ff0000", "aura leds 0:ff0000", "aura color ff0000", "aura autonomous on"] {
             let e = run(c).unwrap_err();
-            assert!(!e.contains("no encontrada") && !e.starts_with("Uso"), "{c}: {e}");
+            assert!(!e.contains("not found") && !e.starts_with("Usage"), "{c}: {e}");
         }
     }
 }

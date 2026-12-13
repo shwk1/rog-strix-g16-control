@@ -49,7 +49,7 @@ pub struct FanCurve {
     pub points: [CurvePoint; 8],
 }
 
-/// Busca un dispositivo hwmon por su archivo `name`.
+/// Finds an hwmon device by its `name` file.
 pub fn find_hwmon(target_name: &str) -> Option<PathBuf> {
     let entries = fs::read_dir(sys_path("/sys/class/hwmon")).ok()?;
     for entry in entries.flatten() {
@@ -63,7 +63,7 @@ pub fn find_hwmon(target_name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Lee RPM actuales de los ventiladores en `hwmon` (`asus`).
+/// Reads current fan RPM from `hwmon` (`asus`).
 pub fn read_fan_rpms() -> Vec<FanReading> {
     let Some(hwmon) = find_hwmon("asus") else {
         return Vec::new();
@@ -82,25 +82,25 @@ pub fn read_fan_rpms() -> Vec<FanReading> {
     out
 }
 
-/// Lee la temperatura de CPU: `k10temp` (Tctl, AMD) o `coretemp` (Package, Intel).
+/// Reads the CPU temperature: `k10temp` (Tctl, AMD) or `coretemp` (Package, Intel).
 pub fn read_cpu_temp_c() -> Option<f32> {
     let hwmon = find_hwmon("k10temp").or_else(|| find_hwmon("coretemp"))?;
     let raw = read_trimmed(hwmon.join("temp1_input")).ok()?;
     raw.parse::<f32>().ok().map(|m| m / 1000.0)
 }
 
-/// Temperatura de la GPU AMD (`amdgpu`): en Ryzen con NVIDIA es la iGPU, no la dGPU (NVIDIA propietario no expone hwmon).
+/// AMD GPU temperature (`amdgpu`): on Ryzen + NVIDIA this is the iGPU, not the dGPU (the proprietary NVIDIA driver exposes no hwmon).
 pub fn read_gpu_temp_c() -> Option<f32> {
     let raw = read_trimmed(find_hwmon("amdgpu")?.join("temp1_input")).ok()?;
     raw.parse::<f32>().ok().map(|m| m / 1000.0)
 }
 
-/// Parsea una cadena de curva de 8 puntos con formato `temp:pct,temp:pct,...` (pct 0..=100).
+/// Parses an 8-point curve string in the format `temp:pct,temp:pct,...` (pct 0..=100).
 pub fn parse_curve_spec(channel: FanChannel, spec: &str) -> Result<FanCurve, String> {
     let parts: Vec<&str> = spec.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
     if parts.len() != 8 {
         return Err(format!(
-            "La curva debe tener exactamente 8 puntos 'temp:pct' (recibidos: {})",
+            "The curve must have exactly 8 'temp:pct' points (received: {})",
             parts.len()
         ));
     }
@@ -109,29 +109,29 @@ pub fn parse_curve_spec(channel: FanChannel, spec: &str) -> Result<FanCurve, Str
     for (i, part) in parts.iter().enumerate() {
         let (t_s, p_s) = part
             .split_once(':')
-            .ok_or_else(|| format!("Punto #{}: formato inválido '{}', esperado temp:pct", i + 1, part))?;
+            .ok_or_else(|| format!("Point #{}: invalid format '{}', expected temp:pct", i + 1, part))?;
         let temp_c: u8 = t_s
             .trim()
             .parse()
-            .map_err(|_| format!("Punto #{}: temperatura inválida '{}'", i + 1, t_s))?;
+            .map_err(|_| format!("Point #{}: invalid temperature '{}'", i + 1, t_s))?;
         let pct: u8 = p_s
             .trim()
             .trim_end_matches('%')
             .parse()
-            .map_err(|_| format!("Punto #{}: porcentaje inválido '{}'", i + 1, p_s))?;
+            .map_err(|_| format!("Point #{}: invalid percentage '{}'", i + 1, p_s))?;
         if temp_c < 20 || temp_c > 110 {
-            return Err(format!("Punto #{}: temperatura {}°C fuera de rango (20..=110)", i + 1, temp_c));
+            return Err(format!("Point #{}: temperature {}°C out of range (20..=110)", i + 1, temp_c));
         }
         if i > 0 && temp_c < prev_temp {
             return Err(format!(
-                "Punto #{}: las temperaturas deben ser crecientes ({} < {})",
+                "Point #{}: temperatures must be increasing ({} < {})",
                 i + 1,
                 temp_c,
                 prev_temp
             ));
         }
         if pct > 100 {
-            return Err(format!("Punto #{}: porcentaje {}% > 100%", i + 1, pct));
+            return Err(format!("Point #{}: percentage {}% > 100%", i + 1, pct));
         }
         prev_temp = temp_c;
         let pwm = ((pct as u16 * 255 + 50) / 100) as u8;
@@ -140,12 +140,12 @@ pub fn parse_curve_spec(channel: FanChannel, spec: &str) -> Result<FanCurve, Str
     Ok(FanCurve {
         channel,
         enabled: true,
-        // Infalible: `parts.len() == 8` está comprobado arriba y cada vuelta añade un punto o retorna.
+        // Infallible: `parts.len() == 8` is checked above and each iteration adds a point or returns.
         points: points.try_into().expect("8 points"),
     })
 }
 
-/// Inverso exacto del `pct -> pwm` de `parse_curve_spec` para pct 0..=100.
+/// Exact inverse of `parse_curve_spec`'s `pct -> pwm` for pct 0..=100.
 pub fn pwm_to_pct(pwm: u8) -> u8 {
     ((pwm as u16 * 100 + 127) / 255) as u8
 }
@@ -170,7 +170,7 @@ pub fn read_fan_curve_from(hwmon: &Path, channel: FanChannel) -> io::Result<FanC
     Ok(FanCurve {
         channel,
         enabled,
-        // Infalible: el bucle `1..=8` añade exactamente 8 puntos o sale antes con `?`.
+        // Infallible: the `1..=8` loop adds exactly 8 points or exits early with `?`.
         points: points.try_into().expect("8 points"),
     })
 }
@@ -189,7 +189,7 @@ pub fn write_fan_curve(curve: &FanCurve) -> io::Result<()> {
             &pt.pwm.to_string(),
         )?;
     }
-    // Activar al final para que el EC aplique la curva completa en un paso.
+    // Enable last so the EC applies the whole curve in one step.
     write_value(
         hwmon.join(format!("pwm{ch}_enable")),
         if curve.enabled { "1" } else { "2" },
@@ -198,11 +198,11 @@ pub fn write_fan_curve(curve: &FanCurve) -> io::Result<()> {
 
 fn curve_hwmon() -> io::Result<PathBuf> {
     find_hwmon("asus_custom_fan_curve").ok_or_else(|| {
-        io::Error::new(io::ErrorKind::NotFound, "hwmon asus_custom_fan_curve no encontrado")
+        io::Error::new(io::ErrorKind::NotFound, "hwmon asus_custom_fan_curve not found")
     })
 }
 
-/// Ventiladores con curva personalizada en este equipo (los TUF suelen tener 2, el G614PR 3).
+/// Fans with a custom curve on this machine (TUF models usually have 2, the G614PR has 3).
 pub fn curve_channels() -> Vec<FanChannel> {
     let Ok(hwmon) = curve_hwmon() else {
         return Vec::new();
@@ -221,13 +221,13 @@ fn set_all_enable(value: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Activa las curvas personalizadas almacenadas en el EC para cada ventilador (`enable = 1`).
-/// `asus-wmi` resetea `pwmN_enable` a `2` cada vez que cambia `platform_profile`.
+/// Enables the custom curves stored in the EC for each fan (`enable = 1`).
+/// `asus-wmi` resets `pwmN_enable` to `2` every time `platform_profile` changes.
 pub fn enable_custom_curves() -> io::Result<()> {
     set_all_enable("1")
 }
 
-/// Devuelve los ventiladores al control automático de fábrica del EC (`enable = 2`).
+/// Returns the fans to the EC's factory automatic control (`enable = 2`).
 pub fn reset_fans_auto() -> io::Result<()> {
     set_all_enable("2")
 }
@@ -312,14 +312,14 @@ mod fs_tests {
         let pwm: Vec<u8> = c.points.iter().map(|p| p.pwm).collect();
         assert_eq!(pwm, [0, 3, 128, 128, 252, 255, 255, 255]);
         assert_eq!(c.points[7].temp_c, 110);
-        assert!(ok("30:0,40:0").unwrap_err().contains("recibidos: 2"));
-        assert!(ok("30:0,40:0,50:0,60:0,70:0,80:0,90:0,100:0,105:0").unwrap_err().contains("recibidos: 9"));
-        assert!(ok("19:0,40:0,50:0,60:0,70:0,80:0,90:0,100:0").unwrap_err().contains("Punto #1"));
-        assert!(ok("20:0,40:0,50:0,60:0,70:0,80:0,90:0,111:0").unwrap_err().contains("Punto #8"));
+        assert!(ok("30:0,40:0").unwrap_err().contains("received: 2"));
+        assert!(ok("30:0,40:0,50:0,60:0,70:0,80:0,90:0,100:0,105:0").unwrap_err().contains("received: 9"));
+        assert!(ok("19:0,40:0,50:0,60:0,70:0,80:0,90:0,100:0").unwrap_err().contains("Point #1"));
+        assert!(ok("20:0,40:0,50:0,60:0,70:0,80:0,90:0,111:0").unwrap_err().contains("Point #8"));
         assert!(ok("20:0,40:0,50:101,60:0,70:0,80:0,90:0,100:0").unwrap_err().contains("101%"));
-        assert!(ok("20:0,40-0,50:0,60:0,70:0,80:0,90:0,100:0").unwrap_err().contains("Punto #2"));
-        assert!(ok("20:0,40:0,x:0,60:0,70:0,80:0,90:0,100:0").unwrap_err().contains("temperatura inválida"));
-        assert!(ok("20:0,40:0,50:y,60:0,70:0,80:0,90:0,100:0").unwrap_err().contains("porcentaje inválido"));
+        assert!(ok("20:0,40-0,50:0,60:0,70:0,80:0,90:0,100:0").unwrap_err().contains("Point #2"));
+        assert!(ok("20:0,40:0,x:0,60:0,70:0,80:0,90:0,100:0").unwrap_err().contains("invalid temperature"));
+        assert!(ok("20:0,40:0,50:y,60:0,70:0,80:0,90:0,100:0").unwrap_err().contains("invalid percentage"));
         assert!(ok("20:0,40:0,39:0,60:0,70:0,80:0,90:0,100:0").unwrap_err().contains("(39 < 40)"));
     }
 
@@ -371,7 +371,7 @@ mod fs_tests {
         assert_eq!(curve_channels(), [FanChannel::Cpu, FanChannel::Gpu]);
         enable_custom_curves().unwrap();
         assert_eq!(r.read(&format!("{CURVE}/pwm2_enable")), "1\n");
-        assert!(!r.path(&format!("{CURVE}/pwm3_enable")).exists(), "no debe crear un 3.er ventilador");
+        assert!(!r.path(&format!("{CURVE}/pwm3_enable")).exists(), "must not create a 3rd fan");
         assert_eq!(read_cpu_temp_c(), Some(61.0));
     }
 

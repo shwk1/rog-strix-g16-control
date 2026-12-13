@@ -10,15 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 thread_local! {
-    // Raíz propia del hilo (tests con `FakeRoot`); si es `None` manda la raíz del proceso.
+    // Thread-local root (tests with `FakeRoot`); if `None`, the process root applies.
     static SYS_ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
-// Raíz de proceso (`--sys-root`): la ven también los hilos que lanza el daemon.
+// Process-wide root (`--sys-root`): threads spawned by the daemon see it too.
 static PROCESS_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
-/// Resuelve una ruta absoluta del sistema (`/sys`, `/dev`, `/etc`) bajo la raíz del hilo, la del proceso o `/`.
-/// En producción la raíz es `/`; los tests y `--sys-root` la apuntan a un árbol falso.
+/// Resolves an absolute system path (`/sys`, `/dev`, `/etc`) under the thread root, the process root or `/`.
+/// In production the root is `/`; tests and `--sys-root` point it at a fake tree.
 pub fn sys_path(abs: &str) -> PathBuf {
     let rel = abs.trim_start_matches('/');
     SYS_ROOT.with(|r| match &*r.borrow() {
@@ -27,27 +27,27 @@ pub fn sys_path(abs: &str) -> PathBuf {
     })
 }
 
-/// Cambia la raíz del hilo actual (solo para tests).
+/// Sets the current thread's root (tests only).
 pub fn set_sys_root(root: impl Into<PathBuf>) {
     SYS_ROOT.with(|r| *r.borrow_mut() = Some(root.into()));
 }
 
-/// Quita la raíz propia del hilo (vuelve a la del proceso).
+/// Clears the thread-local root (falls back to the process root).
 pub fn clear_sys_root() {
     SYS_ROOT.with(|r| *r.borrow_mut() = None);
 }
 
-/// Fija la raíz de todo el proceso (`--sys-root`, solo pruebas). Una sola vez, antes de crear hilos.
-/// Se rechaza `/` para que el modo simulado nunca pueda apuntar al hardware real.
+/// Sets the root for the whole process (`--sys-root`, testing only). Once only, before spawning threads.
+/// `/` is rejected so simulated mode can never point at real hardware.
 pub fn set_process_root(dir: &str) -> Result<(), String> {
     let root = fs::canonicalize(dir).map_err(|e| format!("--sys-root {dir}: {e}"))?;
     if !root.is_dir() || root == Path::new("/") {
-        return Err(format!("--sys-root {dir}: debe ser un directorio distinto de /"));
+        return Err(format!("--sys-root {dir}: must be a directory other than /"));
     }
-    PROCESS_ROOT.set(root).map_err(|_| "--sys-root ya estaba fijada".to_string())
+    PROCESS_ROOT.set(root).map_err(|_| "--sys-root was already set".to_string())
 }
 
-/// Extrae `--nombre valor` / `--nombre=valor` de `args` (en cualquier posición) y lo quita.
+/// Extracts `--name value` / `--name=value` from `args` (at any position) and removes it.
 pub fn take_opt(args: &mut Vec<String>, name: &str) -> Result<Option<String>, String> {
     let eq = format!("{name}=");
     let Some(i) = args.iter().position(|a| a == name || a.starts_with(&eq)) else {
@@ -60,21 +60,21 @@ pub fn take_opt(args: &mut Vec<String>, name: &str) -> Result<Option<String>, St
     if i < args.len() {
         Ok(Some(args.remove(i)))
     } else {
-        Err(format!("{name} requiere un valor"))
+        Err(format!("{name} requires a value"))
     }
 }
 
-/// Lee un archivo de sysfs y recorta espacios/saltos de línea.
+/// Reads a sysfs file and trims whitespace/newlines.
 pub fn read_trimmed(path: impl AsRef<Path>) -> io::Result<String> {
     Ok(fs::read_to_string(path)?.trim().to_string())
 }
 
-/// Escribe un valor en sysfs con salto de línea final.
+/// Writes a value to sysfs with a trailing newline.
 pub fn write_value(path: impl AsRef<Path>, value: &str) -> io::Result<()> {
     fs::write(path, format!("{value}\n"))
 }
 
-/// Lee información DMI del equipo (modelo, placa, BIOS).
+/// Reads the machine's DMI info (model, board, BIOS).
 pub struct BoardInfo {
     pub product_name: String,
     pub board_name: String,
@@ -94,7 +94,7 @@ impl BoardInfo {
     }
 }
 
-/// Árbol `/sys`, `/dev`, `/etc` falso en un tmpdir; fija la raíz del hilo y la limpia al soltarse.
+/// Fake `/sys`, `/dev`, `/etc` tree in a tmpdir; sets the thread root and clears it on drop.
 #[cfg(test)]
 pub(crate) mod fake {
     use std::fs;
@@ -136,7 +136,7 @@ pub(crate) mod fake {
         }
     }
 
-    /// PRNG xorshift64 de semilla fija: fuzz reproducible y sin dependencias.
+    /// Fixed-seed xorshift64 PRNG: reproducible fuzzing with no dependencies.
     pub struct XorShift(pub u64);
 
     impl XorShift {
@@ -147,7 +147,7 @@ pub(crate) mod fake {
             self.0
         }
 
-        /// Entero en `0..n` (`n > 0`).
+        /// Integer in `0..n` (`n > 0`).
         pub fn below(&mut self, n: usize) -> usize {
             (self.next_u64() % n as u64) as usize
         }

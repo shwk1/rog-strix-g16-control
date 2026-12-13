@@ -5,7 +5,7 @@ use super::{read_trimmed, sys_path, write_value};
 
 const ARMOURY_ROOT: &str = "/sys/class/firmware-attributes/asus-armoury/attributes";
 
-/// Atributo entero/enumerado expuesto por `asus-armoury` en sysfs.
+/// Integer/enumerated attribute exposed by `asus-armoury` in sysfs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArmouryAttr {
     pub name: String,
@@ -13,7 +13,7 @@ pub struct ArmouryAttr {
     pub min: Option<i32>,
     pub max: Option<i32>,
     pub possible: Option<Vec<i32>>,
-    /// `current_value` sin bit de escritura (p. ej. `nv_base_tgp`, 0444): el firmware solo informa.
+    /// `current_value` without a write bit (e.g. `nv_base_tgp`, 0444): the firmware only reports.
     pub read_only: bool,
 }
 
@@ -26,11 +26,11 @@ pub fn read_attr(name: &str) -> io::Result<ArmouryAttr> {
 }
 
 pub fn read_attr_from(root: &Path, name: &str) -> io::Result<ArmouryAttr> {
-    // El nombre llega del socket: sin este filtro `../..` escapa de ARMOURY_ROOT y root escribe fuera.
+    // The name comes from the socket: without this filter `../..` escapes ARMOURY_ROOT and root writes outside it.
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("Atributo inválido '{name}'"),
+            format!("Invalid attribute '{name}'"),
         ));
     }
     let dir = root.join(name);
@@ -66,15 +66,15 @@ pub fn read_attr_from(root: &Path, name: &str) -> io::Result<ArmouryAttr> {
     })
 }
 
-/// Valida contra los límites reales del kernel antes de escribir al EC.
+/// Validates against the kernel's real limits before writing to the EC.
 pub fn validate_attr_value(attr: &ArmouryAttr, value: i32) -> Result<(), String> {
     if attr.read_only {
-        return Err(format!("{}: es de solo lectura", attr.name));
+        return Err(format!("{}: is read-only", attr.name));
     }
     if let Some(ref allowed) = attr.possible {
         if !allowed.contains(&value) {
             return Err(format!(
-                "{}: valor {} no permitido (válidos: {:?})",
+                "{}: value {} not allowed (valid: {:?})",
                 attr.name, value, allowed
             ));
         }
@@ -82,7 +82,7 @@ pub fn validate_attr_value(attr: &ArmouryAttr, value: i32) -> Result<(), String>
     if let Some(min) = attr.min {
         if value < min {
             return Err(format!(
-                "{}: valor {} menor que el mínimo permitido ({})",
+                "{}: value {} below the allowed minimum ({})",
                 attr.name, value, min
             ));
         }
@@ -90,7 +90,7 @@ pub fn validate_attr_value(attr: &ArmouryAttr, value: i32) -> Result<(), String>
     if let Some(max) = attr.max {
         if value > max {
             return Err(format!(
-                "{}: valor {} mayor que el máximo permitido ({})",
+                "{}: value {} above the allowed maximum ({})",
                 attr.name, value, max
             ));
         }
@@ -111,8 +111,8 @@ pub fn pending_reboot() -> bool {
         .unwrap_or(false)
 }
 
-/// Todos los atributos enteros que este equipo expone en `asus-armoury`, por nombre.
-/// Se listan del kernel en vez de asumir una lista: cada modelo trae los suyos.
+/// All integer attributes this machine exposes in `asus-armoury`, by name.
+/// They are listed from the kernel instead of assuming a fixed list: each model ships its own.
 pub fn read_all() -> Vec<ArmouryAttr> {
     let root = sys_path(ARMOURY_ROOT);
     let mut names: Vec<String> = std::fs::read_dir(&root)
@@ -172,7 +172,7 @@ mod tests {
         assert!(validate_attr_value(&mux, 2).is_err());
 
         let base = ArmouryAttr { name: "nv_base_tgp".into(), read_only: true, ..mux };
-        assert_eq!(validate_attr_value(&base, 0), Err("nv_base_tgp: es de solo lectura".into()));
+        assert_eq!(validate_attr_value(&base, 0), Err("nv_base_tgp: is read-only".into()));
     }
 }
 
@@ -213,7 +213,7 @@ mod fs_tests {
         std::fs::set_permissions(&cv, std::fs::Permissions::from_mode(0o444)).unwrap();
         assert!(read_attr("nv_base_tgp").unwrap().read_only);
         let e = write_attr("nv_base_tgp", 5).unwrap_err();
-        assert!(e.to_string().contains("solo lectura"), "{e}");
+        assert!(e.to_string().contains("read-only"), "{e}");
         attr(&r, "nv_tgp", &[("current_value", "100\n")]);
         assert!(!read_attr("nv_tgp").unwrap().read_only);
     }
@@ -223,10 +223,10 @@ mod fs_tests {
         let a = ArmouryAttr { name: "x".into(), current: 0, min: Some(10), max: Some(20), possible: Some(vec![10, 15, 20, 25]), read_only: false };
         assert!(validate_attr_value(&a, 10).is_ok());
         assert!(validate_attr_value(&a, 20).is_ok());
-        assert!(validate_attr_value(&a, 12).unwrap_err().contains("no permitido"));
-        assert!(validate_attr_value(&a, 25).unwrap_err().contains("mayor que el máximo permitido (20)"));
+        assert!(validate_attr_value(&a, 12).unwrap_err().contains("not allowed"));
+        assert!(validate_attr_value(&a, 25).unwrap_err().contains("above the allowed maximum (20)"));
         let lo = ArmouryAttr { possible: None, ..a.clone() };
-        assert!(validate_attr_value(&lo, 9).unwrap_err().contains("menor que el mínimo permitido (10)"));
+        assert!(validate_attr_value(&lo, 9).unwrap_err().contains("below the allowed minimum (10)"));
         let open = ArmouryAttr { min: None, max: None, possible: None, ..a };
         assert!(validate_attr_value(&open, i32::MIN).is_ok());
     }

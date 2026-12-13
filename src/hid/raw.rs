@@ -26,9 +26,9 @@ extern "C" {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AsusHidRole {
-    /// Interfaz 0001: teclado + hotkeys + Aura (0x5a / 0x5d).
+    /// Interface 0001: keyboard + hotkeys + Aura (0x5a / 0x5d).
     AuraNKey,
-    /// Interfaz 0002: Microsoft HID LampArray (Usage Page 0x59).
+    /// Interface 0002: Microsoft HID LampArray (Usage Page 0x59).
     LampArray,
 }
 
@@ -40,20 +40,20 @@ pub struct AsusHidDevice {
     pub descriptor_len: usize,
 }
 
-/// Vendor USB de ASUSTeK.
+/// USB vendor ID of ASUSTeK.
 pub const ASUS_VENDOR: u16 = 0x0b05;
 
-/// PIDs de teclados internos ROG/TUF (N-KEY) y lightbar, tomados de los alias de `hid_asus`.
-/// Se excluyen periféricos externos (ratones, teclados Claymore) para no tocarlos ni capturarlos.
+/// PIDs of internal ROG/TUF keyboards (N-KEY) and lightbar, taken from the `hid_asus` aliases.
+/// External peripherals (mice, Claymore keyboards) are excluded so we neither touch nor capture them.
 pub const NKEY_PIDS: &[u16] = &[0x1822, 0x1837, 0x1854, 0x1866, 0x1869, 0x18c6, 0x19b6, 0x1a30];
 
-/// `true` si `vendor`/`product` (hex, sin `0x`, cualquier caja) es un N-KEY ASUS conocido.
+/// `true` if `vendor`/`product` (hex, no `0x`, any case) is a known ASUS N-KEY.
 pub fn is_nkey(vendor: &str, product: &str) -> bool {
     u16::from_str_radix(vendor, 16) == Ok(ASUS_VENDOR)
         && u16::from_str_radix(product, 16).is_ok_and(|p| NKEY_PIDS.contains(&p))
 }
 
-/// Descubre las interfaces HID de los N-KEY ASUS (`NKEY_PIDS`); el rol sale del descriptor.
+/// Discovers the HID interfaces of ASUS N-KEYs (`NKEY_PIDS`); the role comes from the descriptor.
 pub fn discover_asus_hid() -> Vec<AsusHidDevice> {
     let mut found = Vec::new();
     let Ok(entries) = fs::read_dir(sys_path("/sys/bus/hid/devices")) else {
@@ -62,7 +62,7 @@ pub fn discover_asus_hid() -> Vec<AsusHidDevice> {
 
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        // Nombre sysfs: `BUS:VVVV:PPPP.N`.
+        // sysfs name: `BUS:VVVV:PPPP.N`.
         let mut ids = name.split(['.', ':']).skip(1);
         if !matches!((ids.next(), ids.next()), (Some(v), Some(p)) if is_nkey(v, p)) {
             continue;
@@ -99,13 +99,13 @@ pub fn discover_asus_hid() -> Vec<AsusHidDevice> {
     found
 }
 
-/// Abre el primer hidraw ASUS con el rol pedido.
+/// Opens the first ASUS hidraw with the requested role.
 pub fn open_role(role: AsusHidRole) -> io::Result<HidRawHandle> {
     let dev = discover_asus_hid()
         .into_iter()
         .find(|d| d.role == role)
         .ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, format!("Interfaz HID {role:?} de ASUS no encontrada"))
+            io::Error::new(io::ErrorKind::NotFound, format!("ASUS HID interface {role:?} not found"))
         })?;
     HidRawHandle::open(&dev.hidraw_path)
 }
@@ -125,7 +125,7 @@ impl HidRawHandle {
     }
 }
 
-/// Feature reports HID. El trait deja verificar secuencias y parseo de paquetes sin /dev/hidraw.
+/// HID feature reports. The trait lets us verify sequences and packet parsing without /dev/hidraw.
 pub trait FeatureIo {
     fn send_feature(&self, report: &[u8]) -> io::Result<usize>;
     fn get_feature(&self, report_id: u8, buf: &mut [u8]) -> io::Result<usize>;
@@ -144,7 +144,7 @@ impl FeatureIo for HidRawHandle {
 
     fn get_feature(&self, report_id: u8, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "buffer vacío"));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty buffer"));
         }
         buf[0] = report_id;
         let req = hidiocgfeature(buf.len());
@@ -165,7 +165,7 @@ pub(crate) mod tests {
     pub(crate) const AURA_DESC: &[u8] = &[0x06, 0x31, 0xff, 0x85, 0x5d, 0x09];
     pub(crate) const LAMP_DESC: &[u8] = &[0x05, 0x59, 0x09, 0x01, 0xa1];
 
-    /// Registra un dispositivo HID falso y su nodo /dev/hidrawN (archivo regular).
+    /// Registers a fake HID device and its /dev/hidrawN node (regular file).
     pub(crate) fn hid(r: &FakeRoot, id: &str, desc: &[u8], hidraw: Option<&str>) {
         let dir = r.path(&format!("/sys/bus/hid/devices/{id}"));
         std::fs::create_dir_all(&dir).unwrap();
@@ -193,14 +193,14 @@ pub(crate) mod tests {
         hid(&r, "0003:0B05:19B6.0003", &[0x05, 0x01], Some("hidraw5"));
         hid(&r, "0003:0B05:19B6.0004", AURA_DESC, None);
         hid(&r, "0003:046D:C52B.0005", AURA_DESC, Some("hidraw6"));
-        hid(&r, "0003:0B05:196B.0007", AURA_DESC, Some("hidraw7")); // teclado externo: fuera
-        hid(&r, "0003:0B05:1A30.0008", LAMP_DESC, Some("hidraw8")); // otro N-KEY: dentro
+        hid(&r, "0003:0B05:196B.0007", AURA_DESC, Some("hidraw7")); // external keyboard: excluded
+        hid(&r, "0003:0B05:1A30.0008", LAMP_DESC, Some("hidraw8")); // another N-KEY: included
         r.mkdir("/sys/bus/hid/devices/0003:0B05:19B6.0006");
         r.mkdir("/sys/bus/hid/devices/0003:0B05:19B6.0001/hidraw/other");
         let mut found = discover_asus_hid();
         found.sort_by(|a, b| a.sysfs_id.cmp(&b.sysfs_id));
         assert_eq!(found.len(), 3);
-        // Orden por id sysfs: 0B05:19B6.0001, 0B05:1A30.0008, 0b05:19b6.0002.
+        // Ordered by sysfs id: 0B05:19B6.0001, 0B05:1A30.0008, 0b05:19b6.0002.
         assert_eq!(found[1].hidraw_path, r.path("/dev/hidraw8"));
         found.remove(1);
         assert_eq!(found[0].role, AsusHidRole::AuraNKey);

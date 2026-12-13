@@ -1,5 +1,5 @@
-//! `rogctl probe --dump <dir>`: copia a `<dir>` un árbol con las mismas rutas que el sistema, de modo que
-//! `<dir>` sirva como `--sys-root`. Lista blanca estricta: solo lo que leen nuestros módulos y nada identificable.
+//! `rogctl probe --dump <dir>`: copies to `<dir>` a tree with the same paths as the system, so that
+//! `<dir>` can be used as `--sys-root`. Strict allowlist: only what our modules read and nothing identifying.
 
 use std::fs;
 use std::io::Read;
@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::hid::raw::is_nkey;
 use crate::sysfs::{read_trimmed, sys_path};
 
-/// Tope por archivo: un volcado debe ser texto pequeño, nunca un binario ni un blob de firmware.
+/// Per-file cap: a dump must be small text, never a binary or a firmware blob.
 const MAX_FILE: u64 = 64 * 1024;
 
 const DMI: &[&str] = &["board_name", "board_vendor", "product_name", "product_family", "sys_vendor", "bios_version"];
@@ -23,11 +23,11 @@ const HWMON_NAMES: &[&str] = &["k10temp", "coretemp", "amdgpu", "asus", "asus_cu
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct DumpReport {
     pub copied: usize,
-    /// Existían pero no se pudieron leer, o eran demasiado grandes/no texto.
+    /// Existed but could not be read, or were too large / not text.
     pub skipped: usize,
 }
 
-/// Nombres que nunca se copian, ni como archivo ni como directorio.
+/// Names that are never copied, neither as file nor as directory.
 fn forbidden(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.contains("serial") || n.contains("uuid") || n.contains("uniq") || n.contains("phys") || n == "manufacturer" || n == "model_name"
@@ -43,7 +43,7 @@ struct Dumper<'a> {
 }
 
 impl Dumper<'_> {
-    /// Subdirectorios/archivos con nombre seguro de `abs` (ordenados para un volcado reproducible).
+    /// Subdirectories/files of `abs` with a safe name (sorted for a reproducible dump).
     fn list(&self, abs: &str) -> Vec<String> {
         let mut v: Vec<String> = fs::read_dir(sys_path(abs))
             .map(|it| it.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| safe_name(n)).collect())
@@ -52,7 +52,7 @@ impl Dumper<'_> {
         v
     }
 
-    /// Lee `abs` (solo archivo regular, texto ≤ 64 KiB); `filter` permite recortar líneas (uevent).
+    /// Reads `abs` (regular files only, text ≤ 64 KiB); `filter` lets you trim lines (uevent).
     fn copy(&mut self, abs: &str, filter: impl Fn(&str) -> bool) {
         let leaf = abs.rsplit('/').next().unwrap_or("");
         let src = sys_path(abs);
@@ -87,12 +87,12 @@ impl Dumper<'_> {
     }
 }
 
-/// Copia el árbol de diagnóstico a `dest` (se crea; error si existe y no está vacío).
+/// Copies the diagnostic tree to `dest` (created; error if it exists and is not empty).
 pub fn dump(dest: &Path) -> Result<DumpReport, String> {
     if dest.is_dir() && fs::read_dir(dest).map_err(|e| format!("{}: {e}", dest.display()))?.next().is_some() {
-        return Err(format!("{} ya existe y no está vacío", dest.display()));
+        return Err(format!("{} already exists and is not empty", dest.display()));
     }
-    fs::create_dir_all(dest).map_err(|e| format!("no se pudo crear {}: {e}", dest.display()))?;
+    fs::create_dir_all(dest).map_err(|e| format!("could not create {}: {e}", dest.display()))?;
     let mut d = Dumper { dest, rep: DumpReport::default() };
 
     d.copy_all("/sys/class/dmi/id", DMI);
@@ -119,7 +119,7 @@ pub fn dump(dest: &Path) -> Result<DumpReport, String> {
         }
     }
 
-    // Solo baterías y cargadores del equipo: los periféricos (`scope=Device`) llevan MAC/serial en el nombre.
+    // Only the machine's own batteries and chargers: peripherals (`scope=Device`) carry a MAC/serial in the name.
     for ps in d.list("/sys/class/power_supply") {
         let dir = format!("/sys/class/power_supply/{ps}");
         let kind = read_trimmed(sys_path(&dir).join("type")).unwrap_or_default();
@@ -129,7 +129,7 @@ pub fn dump(dest: &Path) -> Result<DumpReport, String> {
         }
     }
 
-    // N-KEY: solo `HID_ID`/`HID_NAME` del uevent (`HID_UNIQ`/`HID_PHYS` identifican la máquina).
+    // N-KEY: only `HID_ID`/`HID_NAME` from the uevent (`HID_UNIQ`/`HID_PHYS` identify the machine).
     for id in d.list("/sys/bus/hid/devices") {
         let mut ids = id.split(['.', ':']).skip(1);
         if matches!((ids.next(), ids.next()), (Some(v), Some(p)) if is_nkey(v, p)) {
@@ -146,14 +146,14 @@ pub fn dump(dest: &Path) -> Result<DumpReport, String> {
     }
 
     let readme = format!(
-        "Volcado de diagnóstico generado con rogctl probe --dump el {}.\nUsable como raíz simulada: rogctl --sys-root <este directorio> ...\nSolo contiene archivos de texto de la lista blanca de rogd (sin seriales, UUID ni identificadores).\n",
+        "Diagnostic dump generated with rogctl probe --dump on {}.\nUsable as a simulated root: rogctl --sys-root <this directory> ...\nContains only text files from rogd's allowlist (no serials, UUIDs or identifiers).\n",
         today()
     );
-    fs::write(dest.join("README"), readme).map_err(|e| format!("no se pudo escribir README: {e}"))?;
+    fs::write(dest.join("README"), readme).map_err(|e| format!("could not write README: {e}"))?;
     Ok(d.rep)
 }
 
-/// Fecha UTC `AAAA-MM-DD` sin dependencias (días desde 1970 → calendario civil).
+/// UTC date `YYYY-MM-DD` with no dependencies (days since 1970 → civil calendar).
 fn today() -> String {
     let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400) as i64;
     let z = days + 719_468;
@@ -189,14 +189,14 @@ mod tests {
         let r = FakeRoot::new();
         let dmi = "/sys/class/dmi/id";
         for f in ["product_serial", "board_serial", "chassis_serial", "product_uuid"] {
-            r.write(&format!("{dmi}/{f}"), "SECRETO-123\n");
+            r.write(&format!("{dmi}/{f}"), "SECRET-123\n");
         }
         r.write("/sys/class/dmi/id/board_name", "G614PR\n").write("/proc/sys/kernel/osrelease", "6.19.2\n");
         r.write("/sys/class/power_supply/BAT0/type", "Battery\n")
             .write("/sys/class/power_supply/BAT0/capacity", "57\n")
-            .write("/sys/class/power_supply/BAT0/serial_number", "SECRETO-123\n")
-            .write("/sys/class/power_supply/BAT0/manufacturer", "SECRETO-123\n")
-            .write("/sys/class/power_supply/BAT0/model_name", "SECRETO-123\n")
+            .write("/sys/class/power_supply/BAT0/serial_number", "SECRET-123\n")
+            .write("/sys/class/power_supply/BAT0/manufacturer", "SECRET-123\n")
+            .write("/sys/class/power_supply/BAT0/model_name", "SECRET-123\n")
             .write("/sys/class/power_supply/hidpp_battery_0/type", "Battery\n")
             .write("/sys/class/power_supply/hidpp_battery_0/scope", "Device\n")
             .write("/sys/class/power_supply/hidpp_battery_0/capacity", "90\n");
@@ -222,7 +222,7 @@ mod tests {
         for f in &files {
             let rel = f.strip_prefix(&out).unwrap().to_string_lossy().to_string();
             let body = fs::read_to_string(f).unwrap();
-            assert!(!body.contains("SECRETO") && !body.contains("HID_UNIQ") && !body.contains("HID_PHYS"), "{rel}");
+            assert!(!body.contains("SECRET") && !body.contains("HID_UNIQ") && !body.contains("HID_PHYS"), "{rel}");
             for bad in ["serial", "uuid", "manufacturer", "model_name", "etc/", "hidpp", "nvme", "hwmon9", "event5", "C539"] {
                 assert!(!rel.contains(bad), "{rel}");
             }
@@ -234,9 +234,9 @@ mod tests {
         assert_eq!(read("sys/bus/hid/devices/0003:0B05:19B6.0001/uevent"), "HID_ID=0003:00000B05:000019B6\nHID_NAME=ASUS N-KEY\n");
         assert_eq!(read("sys/class/hwmon/hwmon4/pwm1_enable"), "1\n");
         assert_eq!(read("sys/class/input/event3/device/name"), "Asus Keyboard\n");
-        assert!(read("README").contains("generado con rogctl probe --dump"));
-        // Un segundo volcado sobre un directorio con contenido se rechaza.
-        assert!(dump(&out).unwrap_err().contains("no está vacío"));
+        assert!(read("README").contains("generated with rogctl probe --dump"));
+        // A second dump into a non-empty directory is rejected.
+        assert!(dump(&out).unwrap_err().contains("is not empty"));
     }
 
     #[test]

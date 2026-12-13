@@ -54,7 +54,7 @@ Wire verbs accepted by `[command.rs:Command::parse]` (first token, exact lowerca
 - Socket path default is `/run/rogd.sock` (`[protocol.rs:DEFAULT_SOCKET]`), resolved through `sys_path` in `[client.rs:connect]`; `[client.rs:connect_to]` uses the given path unchanged.
 - Timeout: 5 seconds for both read and write (`[client.rs:TIMEOUT]`, `[client.rs:connect_to]`). Test `silent_daemon_times_out_instead_of_hanging` expects the failure between 1x and 2x `TIMEOUT`.
 - No maximum line size is enforced in this component. Not shown in code (`None` found in `client.rs`, `command.rs`).
-- Parsing splits on Unicode whitespace (`split_whitespace`); there is no quoting or escaping (`[command.rs:Command::parse]`). Empty or blank input returns `Comando vacío`.
+- Parsing splits on Unicode whitespace (`split_whitespace`); there is no quoting or escaping (`[command.rs:Command::parse]`). Empty or blank input returns `Empty command`.
 - Verbs and subcommands are case-sensitive and lowercase; only the `mux set` argument is lowercased with `to_ascii_lowercase` (`[command.rs:Command::parse_tokens]`). Colour, profile, mode, speed and zone parsing is delegated to `Rgb::from_hex`, `PlatformProfile::from_str`, `AuraMode::from_str`, `AuraSpeed::from_str`, `AuraZone::from_str`, `FanChannel::from_str`, whose rules are outside this component.
 - Strict parsing: extra tokens give `Sobran argumentos: '<rest>'`; an optional argument that is absent takes its default, one that is present but invalid is an error (`[command.rs:Command::parse]`, `[command.rs:optional]`).
 - Defaults: `aura lamparray` intensity 255; `aura color` mode `Static`, speed `Med`, zone `All` (`[command.rs:Command::parse_tokens]`).
@@ -65,7 +65,7 @@ Wire verbs accepted by `[command.rs:Command::parse]` (first token, exact lowerca
 - Round trip: `Command::parse(&cmd.to_string()) == Ok(cmd)`, and the canonical form has no newline (`[command.rs:Command]` doc comment; tests `display_is_canonical_and_parses_back`, `fuzz_parse_never_panics_and_roundtrips`). Aliases and omitted optionals normalise to the canonical form, for example `aura color 00ff00` becomes `aura color 00ff00 static med all`.
 - Read-only vs mutating: only `Status`, `Caps`, `Rules`, `ProfileGet`, `MuxGet` are queries (`[command.rs:Command::is_query]`). The daemon does not log them and they do not count as rule actions (doc comment on `is_query`). Every other variant is mutating, including `Restore`.
 - `Restore` and `Rules` return an error from `execute` (`restore requiere el daemon rogd`, `rules requiere el daemon rogd`); only the daemon handles them (`[command.rs:Command::execute]`).
-- `execute` maps `io::ErrorKind::NotFound` to `no soportado en este equipo (<err>)`; other I/O errors use their message (`[command.rs:Command::execute]`).
+- `execute` maps `io::ErrorKind::NotFound` to `not supported on this machine (<err>)`; other I/O errors use their message (`[command.rs:Command::execute]`).
 - After `ProfileNext` and `ProfileSet` succeed, `fans::enable_custom_curves` is called and its result is ignored (`[command.rs:Command::execute]`).
 - `MuxSet` writes `gpu_mux_mode` and reports that a reboot is needed (`[command.rs:Command::execute]`).
 - Status text always contains the Armoury and HID sections; the CPU temperature, fan and pending-reboot lines appear only when data exists; missing values print `N/A` or `?` (`[protocol.rs:format_status]`).

@@ -24,9 +24,9 @@ use rogd::procs::scan_comms;
 use rogd::protocol::{Command, PersistSlot};
 use rogd::sysfs::{battery, fans, profile, set_process_root, sys_path, take_opt};
 
-/// Plazo total para recibir la línea (no por lectura): un goteo de bytes no puede retener el accept secuencial.
+/// Total deadline to receive the line (not per read): a byte trickle cannot hold up the sequential accept.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(2);
-/// Tope de la línea de petición, `\n` incluido; la más larga legítima (`fan set`) ronda los 100 bytes.
+/// Request line cap, `\n` included; the longest legitimate one (`fan set`) is around 100 bytes.
 const MAX_LINE: usize = 4096;
 
 extern "C" {
@@ -34,7 +34,7 @@ extern "C" {
     fn getsockopt(fd: i32, level: i32, optname: i32, optval: *mut u8, optlen: *mut u32) -> i32;
 }
 
-/// `struct ucred` de Linux (`SO_PEERCRED`).
+/// Linux `struct ucred` (`SO_PEERCRED`).
 #[repr(C)]
 #[derive(Default)]
 struct UCred {
@@ -43,7 +43,7 @@ struct UCred {
     gid: u32,
 }
 
-/// `(pid, uid)` del proceso al otro lado del socket, según el kernel (no falsificable por el cliente).
+/// `(pid, uid)` of the process on the other end of the socket, as reported by the kernel (the client cannot forge it).
 fn peer_cred(stream: &UnixStream) -> Option<(i32, u32)> {
     const SOL_SOCKET: i32 = 1;
     const SO_PEERCRED: i32 = 17;
@@ -55,7 +55,7 @@ fn peer_cred(stream: &UnixStream) -> Option<(i32, u32)> {
     (rc == 0).then_some((cred.pid, cred.uid))
 }
 
-/// Estado RGB/brillo persistido entre reinicios y suspensiones (`/var/lib/rogd/state.json`).
+/// RGB/brightness state persisted across reboots and suspends (`/var/lib/rogd/state.json`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct PersistedState {
     last_brightness_cmd: Option<String>,
@@ -80,7 +80,7 @@ impl PersistedState {
     }
 }
 
-/// Quita `--sys-root <dir>` de `args` y fija la raíz del proceso.
+/// Removes `--sys-root <dir>` from `args` and sets the process root.
 fn sys_root_arg(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let root = take_opt(args, "--sys-root")?;
     if let Some(r) = &root {
@@ -91,10 +91,10 @@ fn sys_root_arg(args: &mut Vec<String>) -> Result<Option<String>, String> {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
-    // Modo simulado: todo acceso a /sys, /dev y /proc cae bajo esa raíz (debe fijarse antes de crear hilos).
+    // Simulated mode: every access to /sys, /dev and /proc falls under that root (must be set before creating threads).
     let simulated = match sys_root_arg(&mut args) {
         Ok(Some(root)) => {
-            eprintln!("[rogd] MODO SIMULADO (--sys-root {root}): no se toca el hardware real");
+            eprintln!("[rogd] SIMULATED MODE (--sys-root {root}): real hardware is not touched");
             true
         }
         Ok(None) => false,
@@ -110,10 +110,10 @@ fn main() {
         .unwrap_or("/etc/rogd/config.toml");
 
     let cfg = Arc::new(Config::load(cfg_path).unwrap_or_else(|e| {
-        eprintln!("[rogd] Error fatal en la configuración {cfg_path}: {e}");
+        eprintln!("[rogd] Fatal error in configuration {cfg_path}: {e}");
         std::process::exit(1);
     }));
-    // El socket y el estado no pasan por --sys-root: con los de producción, la simulación borraría el socket real.
+    // The socket and state do not go through --sys-root: with the production ones, the simulation would delete the real socket.
     if simulated {
         if let Some(msg) = production_paths_in_sim(&cfg) {
             eprintln!("[rogd] {msg}");
@@ -122,24 +122,24 @@ fn main() {
     }
     let (fatal, warn) = rival_check(&scan_comms());
     if let Some(msg) = warn {
-        eprintln!("[rogd] Aviso: {msg}");
+        eprintln!("[rogd] Warning: {msg}");
     }
     if let Some(msg) = fatal {
-        eprintln!("[rogd] Error fatal: {msg}");
+        eprintln!("[rogd] Fatal error: {msg}");
         std::process::exit(1);
     }
-    eprintln!("[rogd] Iniciando daemon (config: {cfg_path})");
+    eprintln!("[rogd] Starting daemon (config: {cfg_path})");
 
     let persisted = Arc::new(Mutex::new(PersistedState::load(Path::new(&cfg.state_path))));
     let last_profile = Arc::new(Mutex::new(profile::read_profile().ok()));
     let kbd_brightness = Arc::new(AtomicU8::new(cfg.initial_kbd_brightness.unwrap_or(2).min(3)));
     let active_rule = Arc::new(AtomicUsize::new(NO_RULE));
 
-    // 1. Aplicar ajustes iniciales + restaurar último estado RGB/brillo guardado.
+    // 1. Apply initial settings + restore the last saved RGB/brightness state.
     apply_power_profile(&cfg, battery::is_ac_online(), &last_profile);
     restore_hardware_state(&cfg, &persisted, &kbd_brightness);
 
-    // 2. Hilo de sondeo: cargador (AC/batería) y luego reglas automáticas.
+    // 2. Polling thread: charger (AC/battery) and then automatic rules.
     {
         let cfg_ac = Arc::clone(&cfg);
         let lp_ac = Arc::clone(&last_profile);
@@ -158,7 +158,7 @@ fn main() {
         });
     }
 
-    // 3. Supervisor de remapeo Copilot -> RightCtrl (reconecta solo tras suspensión/re-enumeración USB).
+    // 3. Copilot -> RightCtrl remap supervisor (reconnects on its own after suspend/USB re-enumeration).
     if cfg.remap_copilot_to_rctrl {
         thread::spawn(move || loop {
             if let Some(kbd) = discover_asus_inputs().into_iter().find(|d| d.is_keyboard) {
@@ -173,7 +173,7 @@ fn main() {
         });
     }
 
-    // 4. Supervisor de hotkeys M4/M5 (reconecta cada nodo si se desconecta al suspender).
+    // 4. M4/M5 hotkey supervisor (reconnects each node if it disconnects on suspend).
     {
         let cfg_hk = Arc::clone(&cfg);
         let br_hk = Arc::clone(&kbd_brightness);
@@ -184,7 +184,7 @@ fn main() {
             for dev in discover_asus_inputs().into_iter().filter(|d| !d.is_keyboard) {
                 let p_str = dev.event_path.to_string_lossy().to_string();
                 let should_spawn = {
-                    // Un envenenamiento del mutex no debe tumbar el supervisor: la lista sigue siendo válida.
+                    // A poisoned mutex must not bring down the supervisor: the list is still valid.
                     let mut guard = active_paths.lock().unwrap_or_else(|e| e.into_inner());
                     if guard.contains(&p_str) {
                         false
@@ -202,7 +202,7 @@ fn main() {
                     let act_c = Arc::clone(&active_paths);
                     thread::spawn(move || {
                         if let Err(e) = run_hotkey_listener(&path, &cfg_c, &br_c, &lp_c, &st_c) {
-                            eprintln!("[rogd] Hotkey listener desconectado en {}: {e}", path.display());
+                            eprintln!("[rogd] Hotkey listener disconnected at {}: {e}", path.display());
                         }
                         if let Ok(mut guard) = act_c.lock() {
                             guard.retain(|x| x != &p_str);
@@ -220,16 +220,16 @@ fn main() {
         let _ = fs::remove_file(sock_path);
     }
     let listener = UnixListener::bind(sock_path).unwrap_or_else(|e| {
-        eprintln!("[rogd] Error fatal al crear socket {}: {e}", sock_path.display());
+        eprintln!("[rogd] Fatal error creating socket {}: {e}", sock_path.display());
         std::process::exit(1);
     });
     configure_socket_permissions(sock_path, &cfg.socket_group);
-    eprintln!("[rogd] Escuchando en {}", sock_path.display());
+    eprintln!("[rogd] Listening on {}", sock_path.display());
 
     for stream in listener.incoming() {
         match stream {
             Ok(s) => handle_client(s, &cfg, &last_profile, &persisted, &kbd_brightness, &active_rule),
-            Err(e) => eprintln!("[rogd] Error aceptando conexión: {e}"),
+            Err(e) => eprintln!("[rogd] Error accepting connection: {e}"),
         }
     }
 }
@@ -237,16 +237,16 @@ fn main() {
 fn configure_socket_permissions(path: &Path, group_name: &str) {
     if let Some(gid) = lookup_group_gid(group_name) {
         if let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) {
-            // u32::MAX (-1) conserva el owner actual (root) y cambia solo el grupo.
+            // u32::MAX (-1) keeps the current owner (root) and changes only the group.
             let rc = unsafe { chown(c_path.as_ptr(), u32::MAX, gid) };
             if rc == 0 {
                 let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o660));
-                eprintln!("[rogd] Socket asegurado: 0660 grupo '{group_name}' (gid={gid})");
+                eprintln!("[rogd] Socket secured: 0660 group '{group_name}' (gid={gid})");
                 return;
             }
         }
     }
-    eprintln!("[rogd] Aviso: grupo '{group_name}' no encontrado, usando 0660 root:root");
+    eprintln!("[rogd] Warning: group '{group_name}' not found, using 0660 root:root");
     let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o660));
 }
 
@@ -254,7 +254,7 @@ fn lookup_group_gid(group_name: &str) -> Option<u32> {
     parse_group_gid(&fs::read_to_string(sys_path("/etc/group")).ok()?, group_name)
 }
 
-/// `name:pw:gid:...`; una línea vacía o malformada se salta (antes `?` abortaba toda la búsqueda).
+/// `name:pw:gid:...`; an empty or malformed line is skipped (`?` used to abort the whole lookup).
 fn parse_group_gid(content: &str, group_name: &str) -> Option<u32> {
     content.lines().find_map(|line| {
         let mut parts = line.split(':');
@@ -272,7 +272,7 @@ fn restore_hardware_state(
 ) {
     if let Some(limit) = cfg.charge_limit {
         if let Err(e) = battery::set_charge_limit(limit) {
-            eprintln!("[rogd] Aviso: no se pudo aplicar charge_limit={limit}: {e}");
+            eprintln!("[rogd] Warning: could not apply charge_limit={limit}: {e}");
         }
     }
     let _ = fans::enable_custom_curves();
@@ -305,17 +305,17 @@ fn restore_hardware_state(
     }
 }
 
-/// Comando guardado en `state.json`. Las versiones previas al parser estricto guardaban la línea
-/// tal como llegó, así que si no parsea se lee como lo hacía el parser antiguo; si ni así, se avisa y se ignora.
+/// Command saved in `state.json`. Versions before the strict parser saved the line
+/// as it arrived, so if it does not parse it is read the way the old parser did; if that fails too, a warning is logged and it is ignored.
 fn saved_command(line: &str) -> Option<Command> {
     Command::parse(line)
         .or_else(|e| legacy_saved_command(line).ok_or(e))
-        .map_err(|e| eprintln!("[rogd] Aviso: estado guardado inválido '{line}': {e}"))
+        .map_err(|e| eprintln!("[rogd] Warning: invalid saved state '{line}': {e}"))
         .ok()
 }
 
-/// Semántica del parser anterior para los comandos que se guardan: un opcional inválido toma su
-/// valor por defecto y lo que sobra se ignora (incluidos los LEDs tras un espacio en `aura leds`).
+/// Semantics of the previous parser for the commands that get saved: an invalid optional takes its
+/// default value and anything extra is ignored (including the LEDs after a space in `aura leds`).
 fn legacy_saved_command(line: &str) -> Option<Command> {
     let t: Vec<&str> = line.split_whitespace().collect();
     let tok = |i: usize| t.get(i).copied();
@@ -348,42 +348,42 @@ fn apply_power_profile(
     };
     if let Some(p) = target {
         if let Err(e) = profile::set_profile(p) {
-            eprintln!("[rogd] Aviso: no se pudo aplicar perfil {}: {e}", p.as_str());
+            eprintln!("[rogd] Warning: could not apply profile {}: {e}", p.as_str());
         } else {
             let _ = fans::enable_custom_curves();
             if let Ok(mut guard) = last_profile.lock() {
                 *guard = Some(p);
             }
-            eprintln!("[rogd] Perfil automático aplicado: {}", p.as_str());
+            eprintln!("[rogd] Automatic profile applied: {}", p.as_str());
         }
     }
 }
 
-/// En modo simulado, error si la config usa el socket o el estado de producción.
+/// In simulated mode, error if the config uses the production socket or state.
 fn production_paths_in_sim(cfg: &Config) -> Option<String> {
     let d = Config::default();
     (cfg.socket_path == d.socket_path || cfg.state_path == d.state_path).then(|| {
-        format!("--sys-root necesita una --config con socket_path y state_path propios (no {} ni {})", d.socket_path, d.state_path)
+        format!("--sys-root needs a --config with its own socket_path and state_path (not {} or {})", d.socket_path, d.state_path)
     })
 }
 
-/// Daemons rivales entre los `comm` vivos: (error fatal si corre `asusd`, aviso si corre `supergfxd`).
+/// Rival daemons among the live `comm`s: (fatal error if `asusd` runs, warning if `supergfxd` runs).
 fn rival_check(comms: &HashSet<String>) -> (Option<String>, Option<String>) {
     let fatal = comms.contains("asusd").then(|| {
-        "asusd está activo: detenlo con `systemctl disable --now asusd` o usa `rogctl migrate-asusctl`".to_string()
+        "asusd is running: stop it with `systemctl disable --now asusd` or use `rogctl migrate-asusctl`".to_string()
     });
     let warn = comms
         .contains("supergfxd")
-        .then(|| "supergfxd está activo y puede chocar con el cambio de MUX/GPU; considera `systemctl disable --now supergfxd`".to_string());
+        .then(|| "supergfxd is running and may conflict with MUX/GPU switching; consider `systemctl disable --now supergfxd`".to_string());
     (fatal, warn)
 }
 
-/// Valor de `active_rule` cuando ninguna regla gana.
+/// Value of `active_rule` when no rule wins.
 const NO_RULE: usize = usize::MAX;
 
-/// Respuesta de `rules`: la regla activa y cada regla con sus condiciones y acciones.
+/// `rules` reply: the active rule and each rule with its conditions and actions.
 fn rules_report(cfg: &Config, active: usize) -> String {
-    let mut out = format!("activa: {}", cfg.rules.get(active).map_or("ninguna", |r| r.name.as_str()));
+    let mut out = format!("active: {}", cfg.rules.get(active).map_or("none", |r| r.name.as_str()));
     for r in &cfg.rules {
         let actions: Vec<String> = r.actions.iter().map(|a| a.to_string()).collect();
         out.push_str(&format!("\n{}: {} -> {}", r.name, r.conditions(), actions.join("; ")));
@@ -391,11 +391,11 @@ fn rules_report(cfg: &Config, active: usize) -> String {
     out
 }
 
-/// Estado de las reglas automáticas: la activa y el pestillo de histéresis de cada una.
+/// State of the automatic rules: the active one and each rule's hysteresis latch.
 struct RuleEngine {
     hot: Vec<bool>,
     active: Option<usize>,
-    /// Copia para `handle_client` (`rules`); `NO_RULE` si no hay activa.
+    /// Copy for `handle_client` (`rules`); `NO_RULE` if none is active.
     shared: Arc<AtomicUsize>,
 }
 
@@ -404,14 +404,14 @@ impl RuleEngine {
         Self { hot: vec![false; n], active: None, shared }
     }
 
-    /// Gana la última regla del archivo cuyas condiciones se cumplen todas.
+    /// The last rule in the file whose conditions are all met wins.
     fn winner(&mut self, rules: &[Rule], ac: Option<bool>) -> Option<usize> {
         let procs = if rules.iter().any(|r| !r.process.is_empty()) { scan_comms() } else { HashSet::new() };
         let temp = if rules.iter().any(|r| r.cpu_temp_above.is_some()) { fans::read_cpu_temp_c() } else { None };
         let mut win = None;
         for (i, r) in rules.iter().enumerate() {
             if let Some(n) = r.cpu_temp_above {
-                // Sin lectura, la regla se apaga: es más seguro que quedarse en un perfil de emergencia.
+                // Without a reading, the rule turns off: safer than staying in an emergency profile.
                 self.hot[i] = match temp {
                     Some(t) if t >= f32::from(n) => true,
                     Some(t) if t < f32::from(n) - f32::from(r.hysteresis) => false,
@@ -429,7 +429,7 @@ impl RuleEngine {
         win
     }
 
-    /// Un ciclo del sondeo. Orden fijo: primero el cargador, después la regla, que tiene la última palabra.
+    /// One polling cycle. Fixed order: charger first, then the rule, which has the last word.
     fn step(
         &mut self,
         cfg: &Config,
@@ -448,21 +448,21 @@ impl RuleEngine {
         let name = |i: Option<usize>| i.and_then(|i| cfg.rules.get(i)).map_or("ninguna", |r| r.name.as_str());
         if prev != win {
             if prev.is_some() {
-                eprintln!("[rogd] Regla '{}' desactivada", name(prev));
+                eprintln!("[rogd] Rule '{}' deactivated", name(prev));
             }
             if win.is_some() {
-                eprintln!("[rogd] Regla '{}' activada", name(win));
+                eprintln!("[rogd] Rule '{}' activated", name(win));
             }
         }
         match win {
-            // Por flanco: solo al pasar a ganar. Tras un cambio de cargador se reaplica porque el perfil AC/batería la pisó.
+            // Edge-triggered: only when it starts winning. After a charger change it is reapplied because the AC/battery profile overrode it.
             Some(i) if prev != win || ac_changed => {
                 if let Some(rule) = cfg.rules.get(i) {
                     apply_rule(rule, last_profile);
                 }
             }
             None if prev.is_some() => {
-                // Si el cargador cambió en este mismo ciclo, el perfil AC/batería ya se aplicó arriba.
+                // If the charger changed in this same cycle, the AC/battery profile was already applied above.
                 if !ac_changed {
                     apply_power_profile(cfg, ac, last_profile);
                 }
@@ -473,12 +473,12 @@ impl RuleEngine {
     }
 }
 
-/// Ejecuta las acciones de una regla; un fallo se registra y no corta las demás. No se persisten:
-/// al desactivarse, `restore_hardware_state` devuelve el RGB guardado por la usuaria.
+/// Runs a rule's actions; a failure is logged and does not stop the others. They are not persisted:
+/// when the rule deactivates, `restore_hardware_state` brings back the RGB the user saved.
 fn apply_rule(rule: &Rule, last_profile: &Mutex<Option<profile::PlatformProfile>>) {
     for cmd in &rule.actions {
         if let Err(e) = cmd.execute() {
-            eprintln!("[rogd] Aviso: regla '{}': falló '{cmd}': {e}", rule.name);
+            eprintln!("[rogd] Warning: rule '{}': '{cmd}' failed: {e}", rule.name);
         }
     }
     if rule.actions.iter().any(|c| matches!(c, Command::ProfileNext | Command::ProfileSet(_))) {
@@ -493,7 +493,7 @@ fn run_copilot_remapper(path: &Path) -> std::io::Result<()> {
     let mut vkbd = VirtualKeyboard::create("ROG G614PR Virtual Keyboard")?;
     thread::sleep(Duration::from_millis(150));
     grab_device(&file, true)?;
-    eprintln!("[rogd] Remapeo Copilot -> RightCtrl activo en {}", path.display());
+    eprintln!("[rogd] Copilot -> RightCtrl remap active on {}", path.display());
 
     let mut mapper = CopilotMapper::new();
     let mut frame: Vec<(u16, i32)> = Vec::with_capacity(8);
@@ -528,10 +528,10 @@ fn run_hotkey_listener(
             continue;
         }
         if cfg.m4_keycodes.contains(&ev.code) {
-            eprintln!("[rogd] Tecla M4 detectada (code={}) -> {}", ev.code, cfg.m4_action);
+            eprintln!("[rogd] M4 key detected (code={}) -> {}", ev.code, cfg.m4_action);
             run_action(&cfg.m4_action, cfg, brightness, last_profile, persisted);
         } else if cfg.m5_keycodes.contains(&ev.code) {
-            eprintln!("[rogd] Tecla M5 detectada (code={}) -> {}", ev.code, cfg.m5_action);
+            eprintln!("[rogd] M5 key detected (code={}) -> {}", ev.code, cfg.m5_action);
             run_action(&cfg.m5_action, cfg, brightness, last_profile, persisted);
         }
     }
@@ -555,7 +555,7 @@ fn run_action(
                     *guard = current;
                 }
                 if let Some(p) = current {
-                    eprintln!("[rogd] Perfil ya ciclado por firmware a {}", p.as_str());
+                    eprintln!("[rogd] Profile already cycled by firmware to {}", p.as_str());
                 }
                 return;
             }
@@ -565,28 +565,28 @@ fn run_action(
                     if let Ok(mut guard) = last_profile.lock() {
                         *guard = Some(p);
                     }
-                    eprintln!("[rogd] Perfil ciclado a {}", p.as_str());
+                    eprintln!("[rogd] Profile cycled to {}", p.as_str());
                 }
-                Err(e) => eprintln!("[rogd] Error ciclando perfil: {e}"),
+                Err(e) => eprintln!("[rogd] Error cycling profile: {e}"),
             }
         }
         "cycle_brightness" => {
             let cur = brightness.load(Ordering::Relaxed);
-            let next = (cur.min(3) + 1) % 4; // `min`: un valor fuera de 0..=3 desbordaría el +1
+            let next = (cur.min(3) + 1) % 4; // `min`: a value outside 0..=3 would overflow the +1
             brightness.store(next, Ordering::Relaxed);
             if let Err(e) = set_kbd_brightness(next) {
-                eprintln!("[rogd] Error ajustando brillo teclado: {e}");
+                eprintln!("[rogd] Error setting keyboard brightness: {e}");
             } else {
                 if let Ok(mut st) = persisted.lock() {
                     st.last_brightness_cmd = Some(Command::AuraBrightness(next).to_string());
                     st.save(Path::new(&cfg.state_path));
                 }
-                eprintln!("[rogd] Brillo teclado ciclado a {next}/3");
+                eprintln!("[rogd] Keyboard brightness cycled to {next}/3");
             }
         }
         "" | "none" => {}
         cmd => {
-            // Sin wait() cada pulsación deja un zombie colgado del daemon.
+            // Without wait() every keypress leaves a zombie hanging off the daemon.
             if let Ok(mut child) = std::process::Command::new("sh").arg("-c").arg(cmd).spawn() {
                 thread::spawn(move || {
                     let _ = child.wait();
@@ -596,8 +596,8 @@ fn run_action(
     }
 }
 
-/// Lee una línea terminada en `\n` (sin él) con tope `MAX_LINE` y plazo total `CLIENT_TIMEOUT`.
-/// `InvalidData` = el cliente envió algo inaceptable (se le contesta `ERR`); otro error = transporte.
+/// Reads a line ending in `\n` (not included) with cap `MAX_LINE` and total deadline `CLIENT_TIMEOUT`.
+/// `InvalidData` = the client sent something unacceptable (it gets an `ERR` reply); any other error = transport.
 fn read_line_capped(stream: &UnixStream) -> io::Result<Vec<u8>> {
     let deadline = Instant::now() + CLIENT_TIMEOUT;
     let mut line = Vec::new();
@@ -611,11 +611,11 @@ fn read_line_capped(stream: &UnixStream) -> io::Result<Vec<u8>> {
         stream.set_read_timeout(Some(left))?;
         let n = reader.read(&mut chunk)?;
         if n == 0 {
-            // Sin línea no hay petición; con medio comando, ejecutarlo sería peor que ignorarlo.
+            // No line means no request; with half a command, running it would be worse than ignoring it.
             return if line.is_empty() {
                 Ok(line)
             } else {
-                Err(io::Error::new(io::ErrorKind::InvalidData, "Línea incompleta (falta el salto de línea)"))
+                Err(io::Error::new(io::ErrorKind::InvalidData, "Incomplete line (missing newline)"))
             };
         }
         let (part, done) = match chunk[..n].iter().position(|&b| b == b'\n') {
@@ -624,7 +624,7 @@ fn read_line_capped(stream: &UnixStream) -> io::Result<Vec<u8>> {
         };
         line.extend_from_slice(part);
         if line.len() >= MAX_LINE {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Línea demasiado larga (máx. {MAX_LINE} bytes)")));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Line too long (max. {MAX_LINE} bytes)")));
         }
         if done {
             return Ok(line);
@@ -640,7 +640,7 @@ fn handle_client(
     kbd_brightness: &AtomicU8,
     active_rule: &AtomicUsize,
 ) {
-    // El accept es secuencial: un cliente lento o que no lee no puede congelar el socket para todos.
+    // The accept is sequential: a slow or non-reading client must not freeze the socket for everyone.
     let _ = stream.set_write_timeout(Some(CLIENT_TIMEOUT));
     let who = match peer_cred(&stream) {
         Some((pid, uid)) => format!("uid={uid} pid={pid}"),
@@ -649,23 +649,23 @@ fn handle_client(
     let line = match read_line_capped(&stream) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("[rogd] {who} petición descartada: {e}");
+            eprintln!("[rogd] {who} request dropped: {e}");
             if e.kind() == io::ErrorKind::InvalidData {
                 let _ = stream.write_all(format!("ERR\n{e}\n").as_bytes());
             }
             return;
         }
     };
-    let cmd = match String::from_utf8(line).map_err(|_| "La petición no es UTF-8 válido".to_string()).and_then(|l| Command::parse(&l)) {
+    let cmd = match String::from_utf8(line).map_err(|_| "The request is not valid UTF-8".to_string()).and_then(|l| Command::parse(&l)) {
         Ok(cmd) => cmd,
         Err(err) => {
-            // No se registra el texto recibido: lo controla el cliente.
-            eprintln!("[rogd] {who} petición rechazada: {err}");
+            // The received text is not logged: the client controls it.
+            eprintln!("[rogd] {who} request rejected: {err}");
             let _ = stream.write_all(format!("ERR\n{err}\n").as_bytes());
             return;
         }
     };
-    // `aura leds` basta por nombre (puede ser larga); `{:?}` escapa control y el recorte acota `power set <attr>`.
+    // `aura leds` is enough by name (it can be long); `{:?}` escapes control characters and the truncation bounds `power set <attr>`.
     let label = if matches!(cmd, Command::AuraLeds(_)) { "aura leds".to_string() } else { cmd.to_string() };
     if !cmd.is_query() {
         eprintln!("[rogd] {who} cmd={:?}", label.chars().take(120).collect::<String>());
@@ -673,7 +673,7 @@ fn handle_client(
 
     if cmd == Command::Restore {
         restore_hardware_state(cfg, persisted, kbd_brightness);
-        let _ = stream.write_all("OK\nEstado restaurado (batería, curvas y RGB)\n".as_bytes());
+        let _ = stream.write_all("OK\nState restored (battery, curves and RGB)\n".as_bytes());
         return;
     }
 
@@ -773,7 +773,7 @@ mod tests {
         assert!(rx.recv_timeout(CLIENT_TIMEOUT * 3).is_ok(), "handle_client sigue bloqueado");
     }
 
-    /// Responde a lo que escribe `send` (en otro hilo, para no bloquear con un cuerpo enorme) y devuelve la respuesta.
+    /// Answers whatever `send` writes (on another thread, to avoid blocking on a huge body) and returns the reply.
     fn serve(send: impl FnOnce(&mut UnixStream) + Send + 'static) -> (String, Duration) {
         let (server, mut client) = UnixStream::pair().unwrap();
         let mut writer = client.try_clone().unwrap();
@@ -783,7 +783,7 @@ mod tests {
         handle_client(server, &cfg, &Mutex::new(None), &Mutex::new(PersistedState::default()), &AtomicU8::new(2), &AtomicUsize::new(NO_RULE));
         let took = t.elapsed();
         let mut out = Vec::new();
-        let _ = client.read_to_end(&mut out); // el cierre con datos sin leer puede dar ECONNRESET tras la respuesta
+        let _ = client.read_to_end(&mut out); // closing with unread data can yield ECONNRESET after the reply
         drop(client);
         w.join().unwrap();
         (String::from_utf8_lossy(&out).into_owned(), took)
@@ -793,15 +793,15 @@ mod tests {
     fn giant_line_is_rejected_without_reading_it_all() {
         let (reply, took) = serve(|c| {
             let block = [b'a'; 64 * 1024];
-            // 256 MiB si nadie parase: el daemon debe cortar mucho antes (el write falla al cerrarse el socket).
+            // 256 MiB if nobody stopped it: the daemon must cut it off much earlier (the write fails once the socket closes).
             for _ in 0..4096 {
                 if c.write_all(&block).is_err() {
                     break;
                 }
             }
         });
-        assert!(reply.starts_with("ERR\nLínea demasiado larga"), "{reply:?}");
-        assert!(took < CLIENT_TIMEOUT, "tardó {took:?}");
+        assert!(reply.starts_with("ERR\nLine too long"), "{reply:?}");
+        assert!(took < CLIENT_TIMEOUT, "took {took:?}");
     }
 
     #[test]
@@ -809,7 +809,7 @@ mod tests {
         let (reply, _) = serve(|c| {
             let _ = c.write_all(format!("{}\n", "x".repeat(MAX_LINE - 2)).as_bytes());
         });
-        assert!(reply.starts_with("ERR\nComando desconocido"), "{reply:?}");
+        assert!(reply.starts_with("ERR\nUnknown command"), "{reply:?}");
     }
 
     #[test]
@@ -817,7 +817,7 @@ mod tests {
         let (reply, _) = serve(|c| {
             let _ = c.write_all(b"profile set \xff\xfe\n");
         });
-        assert_eq!(reply, "ERR\nLa petición no es UTF-8 válido\n");
+        assert_eq!(reply, "ERR\nThe request is not valid UTF-8\n");
     }
 
     #[test]
@@ -826,7 +826,7 @@ mod tests {
             let _ = c.write_all(b"profile ne");
             let _ = c.shutdown(std::net::Shutdown::Write);
         });
-        assert!(reply.starts_with("ERR\nLínea incompleta"), "{reply:?}");
+        assert!(reply.starts_with("ERR\nIncomplete line"), "{reply:?}");
     }
 
     #[test]
@@ -839,7 +839,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(150));
             }
         });
-        assert!(took < CLIENT_TIMEOUT * 2, "tardó {took:?}");
+        assert!(took < CLIENT_TIMEOUT * 2, "took {took:?}");
     }
 
     #[test]
@@ -988,14 +988,14 @@ mod fs_tests {
         restore_hardware_state(&Config { charge_limit: Some(10), ..cfg(&r) }, &st(), &br);
         assert_eq!(r.r(LIMIT), "70\n");
 
-        // Lo guardado se reaplica si parsea; lo inválido se ignora sin abortar el resto.
+        // Saved commands are reapplied if they parse; invalid ones are ignored without aborting the rest.
         let bad = Mutex::new(PersistedState { last_brightness_cmd: Some("profile set 7".into()), last_aura_cmd: Some("profile set quiet".into()) });
         restore_hardware_state(&Config { charge_limit: None, ..cfg(&r) }, &bad, &br);
         assert_eq!((br.load(Ordering::Relaxed), r.r(PROFILE)), (0, "quiet\n".into()));
         let ok = Mutex::new(PersistedState { last_brightness_cmd: Some("profile set performance".into()), last_aura_cmd: None });
         restore_hardware_state(&cfg(&r), &ok, &br);
         assert_eq!(r.r(PROFILE), "performance\n");
-        // Solo `aura brightness N` fija el brillo: antes `battery limit 60` lo dejaba en 3 por su tercer token.
+        // Only `aura brightness N` sets the brightness: `battery limit 60` used to leave it at 3 because of its third token.
         let ok2 = Mutex::new(PersistedState { last_brightness_cmd: Some("battery limit 60".into()), last_aura_cmd: Some("profile set quiet".into()) });
         restore_hardware_state(&cfg(&r), &ok2, &br);
         assert_eq!((br.load(Ordering::Relaxed), r.r(LIMIT), r.r(PROFILE)), (0, "60\n".into(), "quiet\n".into()));
@@ -1026,7 +1026,7 @@ mod fs_tests {
         let last = Mutex::new(Some(profile::PlatformProfile::Quiet));
         run_action("cycle_profile", &c, &br, &last, &st());
         assert_eq!((r.r(PROFILE), *last.lock().unwrap()), ("balanced\n".into(), Some(profile::PlatformProfile::Balanced)));
-        // El firmware ya cicló (sysfs != último conocido): solo sincroniza.
+        // The firmware already cycled (sysfs != last known): just sync.
         r.w(PROFILE, "quiet\n").w(&format!("{CURVE}/pwm1_enable"), "2\n");
         run_action("cycle_profile", &c, &br, &last, &st());
         assert_eq!((r.r(PROFILE), *last.lock().unwrap()), ("quiet\n".into(), Some(profile::PlatformProfile::Quiet)));
@@ -1036,7 +1036,7 @@ mod fs_tests {
         run_action("cycle_profile", &c, &br, &unknown, &st());
         assert_eq!((r.r(PROFILE), *unknown.lock().unwrap()), ("balanced\n".into(), Some(profile::PlatformProfile::Balanced)));
         fs::remove_dir_all(r.p("/sys/firmware")).unwrap();
-        // Perfil ilegible tras uno conocido: lo trata como cambio de firmware y olvida el último.
+        // Unreadable profile after a known one: treated as a firmware change, and the last one is forgotten.
         run_action("cycle_profile", &c, &br, &unknown, &st());
         assert_eq!(*unknown.lock().unwrap(), None);
     }
@@ -1052,7 +1052,7 @@ mod fs_tests {
             run_action("cycle_brightness", &c, &br, &last, &s);
             assert_eq!(br.load(Ordering::Relaxed), to);
         }
-        assert!(s.lock().unwrap().last_brightness_cmd.is_none(), "sin HID no se persiste");
+        assert!(s.lock().unwrap().last_brightness_cmd.is_none(), "nothing is persisted without HID");
         let br = AtomicU8::new(1);
         for a in ["", "none"] {
             run_action(a, &c, &br, &last, &s);
@@ -1073,7 +1073,7 @@ mod fs_tests {
         };
         ev(EV_KEY, KEY_PROG4, 1); // M4
         ev(EV_KEY, KEY_PROG4, 0);
-        ev(EV_KEY, KEY_PROG4, 0); // releases: con `value == 1` invertido sumarían de más
+        ev(EV_KEY, KEY_PROG4, 0); // releases: with `value == 1` inverted they would add extra
         ev(EV_SYN, KEY_PROG4, 1);
         ev(EV_KEY, 202, 2); // repeat M5
         ev(EV_KEY, 202, 1); // M5
@@ -1090,7 +1090,7 @@ mod fs_tests {
 
     const HWMON: &str = "/sys/class/hwmon/hwmon0/temp1_input";
 
-    /// Config con reglas y perfiles distinguibles: AC=balanced, batería=quiet.
+    /// Config with rules and distinguishable profiles: AC=balanced, battery=quiet.
     fn rcfg(r: &Root, rules: &str) -> Config {
         let c = Config::parse(rules).unwrap();
         Config { ac_profile: Some(profile::PlatformProfile::Balanced), bat_profile: Some(profile::PlatformProfile::Quiet), charge_limit: Some(70), rules: c.rules, ..cfg(r) }
@@ -1120,7 +1120,7 @@ mod fs_tests {
         let mut e = engine(&c);
         step(&mut e, &c, Some(true), false);
         assert_eq!((e.active, r.r(PROFILE)), (None, "balanced\n".into()));
-        // `steam` exacto: `steamwebhelper` y un directorio no numérico no cuentan.
+        // Exact `steam`: `steamwebhelper` and a non-numeric directory do not count.
         r.w("/proc/20/comm", "steamwebhelper\n").w("/proc/self/comm", "steam\n");
         step(&mut e, &c, Some(true), false);
         assert_eq!(e.active, None);
@@ -1128,15 +1128,15 @@ mod fs_tests {
         step(&mut e, &c, Some(true), false);
         assert_eq!((e.active, r.r(PROFILE)), (Some(0), "performance\n".into()));
         assert_eq!(e.shared.load(Ordering::Relaxed), 0);
-        // Por flanco: un cambio manual no se pisa en el ciclo siguiente.
+        // Edge-triggered: a manual change is not overwritten in the next cycle.
         r.w(PROFILE, "balanced\n");
         step(&mut e, &c, Some(true), false);
         assert_eq!(r.r(PROFILE), "balanced\n");
-        // Coinciden las dos: gana la última del archivo (`calor`).
+        // Both match: the last one in the file wins (`calor`).
         temp(&r, 96);
         step(&mut e, &c, Some(true), false);
         assert_eq!((e.active, r.r(PROFILE)), (Some(1), "quiet\n".into()));
-        // Al dejar de ganar ninguna, vuelve el perfil AC y se reaplica el estado guardado (límite de carga).
+        // When no rule wins any more, the AC profile returns and the saved state (charge limit) is reapplied.
         assert_eq!(r.r(LIMIT), "100\n");
         std::fs::remove_dir_all(r.p("/proc/21")).unwrap();
         temp(&r, 80);
@@ -1156,7 +1156,7 @@ mod fs_tests {
             step(&mut e, &c, Some(true), false);
             assert_eq!(e.active, active, "{t} °C");
         }
-        // Sin lectura del sensor la regla se apaga.
+        // Without a sensor reading the rule turns off.
         std::fs::remove_dir_all(r.p("/sys/class/hwmon/hwmon0")).unwrap();
         step(&mut e, &c, Some(true), false);
         assert_eq!(e.active, None);
@@ -1168,17 +1168,17 @@ mod fs_tests {
         r.curves().w(PROFILE, "balanced\n").w("/proc/5/comm", "steam\n");
         let c = rcfg(&r, &format!("{RULES}[[rule]]\nname = \"red\"\nac = true\nprocess = \"steam\"\nactions = [\"battery limit 50\", \"profile set performance\"]\n"));
         let mut e = engine(&c);
-        // El cargador cambia a la vez que la regla se activa: primero perfil de batería, luego la regla, que gana.
+        // The charger changes at the same time the rule activates: battery profile first, then the rule, which wins.
         step(&mut e, &c, Some(false), true);
         assert_eq!((e.active, r.r(PROFILE)), (Some(0), "performance\n".into()));
-        // Cambia el cargador con la regla activa: el perfil AC/batería la pisaría, así que se reaplica.
+        // The charger changes while the rule is active: the AC/battery profile would override it, so it is reapplied.
         step(&mut e, &c, Some(true), true);
         assert_eq!((e.active, r.r(PROFILE)), (Some(2), "performance\n".into()));
-        // Un fallo en una acción (sin batería) no corta la siguiente ni tumba nada.
+        // A failure in one action (no battery) does not stop the next one or bring anything down.
         r.w(PROFILE, "balanced\n");
         step(&mut e, &c, Some(true), false);
         assert_eq!(r.r(PROFILE), "balanced\n");
-        // La regla se desactiva en el mismo ciclo que el cargador: un solo perfil, el del cargador.
+        // The rule deactivates in the same cycle as the charger: a single profile, the charger's.
         std::fs::remove_dir_all(r.p("/proc/5")).unwrap();
         step(&mut e, &c, Some(false), true);
         assert_eq!((e.active, r.r(PROFILE)), (None, "quiet\n".into()));
@@ -1200,10 +1200,10 @@ mod fs_tests {
         let (last, s, br) = (Mutex::new(None), st(), AtomicU8::new(0));
         let ask = |a: usize| talk_with("rules\n", &c, &last, &s, &br, &AtomicUsize::new(a));
         let list = "juego: process=steam -> profile set performance\ncalor: cpu_temp_above=95 hysteresis=5 -> profile set quiet\n";
-        assert_eq!(ask(NO_RULE), format!("OK\nactiva: ninguna\n{list}"));
-        assert_eq!(ask(1), format!("OK\nactiva: calor\n{list}"));
+        assert_eq!(ask(NO_RULE), format!("OK\nactive: none\n{list}"));
+        assert_eq!(ask(1), format!("OK\nactive: calor\n{list}"));
         let none = rcfg(&r, "");
-        assert_eq!(talk("rules\n", &none, &last, &s, &br), "OK\nactiva: ninguna\n");
+        assert_eq!(talk("rules\n", &none, &last, &s, &br), "OK\nactive: none\n");
     }
 
     fn talk(line: &str, c: &Config, last: &Mutex<Option<profile::PlatformProfile>>, s: &Mutex<PersistedState>, br: &AtomicU8) -> String {
@@ -1228,20 +1228,20 @@ mod fs_tests {
         let last = Mutex::new(None);
         let s = st();
         let br = AtomicU8::new(1);
-        assert_eq!(talk("restore\n", &c, &last, &s, &br), "OK\nEstado restaurado (batería, curvas y RGB)\n");
+        assert_eq!(talk("restore\n", &c, &last, &s, &br), "OK\nState restored (battery, curves and RGB)\n");
         assert_eq!(r.r(LIMIT), "75\n");
-        assert_eq!(talk("profile set quiet\n", &c, &last, &s, &br), "OK\nPerfil aplicado: quiet\n");
+        assert_eq!(talk("profile set quiet\n", &c, &last, &s, &br), "OK\nProfile applied: quiet\n");
         assert_eq!(*last.lock().unwrap(), Some(profile::PlatformProfile::Quiet));
         assert_eq!(talk("profile get\n", &c, &last, &s, &br), "OK\nquiet\n");
-        assert_eq!(talk("bogus\n", &c, &last, &s, &br), "ERR\nComando desconocido: 'bogus'\n");
+        assert_eq!(talk("bogus\n", &c, &last, &s, &br), "ERR\nUnknown command: 'bogus'\n");
         assert!(talk("aura brightness 2\n", &c, &last, &s, &br).starts_with("ERR\n"));
         assert!(talk("aura color ff0000\n", &c, &last, &s, &br).starts_with("ERR\n"));
         assert_eq!(br.load(Ordering::Relaxed), 1);
         assert!(s.lock().unwrap().last_aura_cmd.is_none());
-        assert_eq!(talk("battery limit 66\n", &c, &last, &s, &br), "OK\nLímite de carga ajustado a 66%\n");
+        assert_eq!(talk("battery limit 66\n", &c, &last, &s, &br), "OK\nCharge limit set to 66%\n");
         assert_eq!(*last.lock().unwrap(), Some(profile::PlatformProfile::Quiet));
-        assert_eq!(talk("", &c, &last, &s, &br), "ERR\nComando vacío\n");
-        assert_eq!(talk("aura color ff0000 breath\n", &c, &last, &s, &br), "ERR\nModo Aura inválido 'breath'\n");
-        assert_eq!(talk("restore ya\n", &c, &last, &s, &br), "ERR\nSobran argumentos: 'ya'\n");
+        assert_eq!(talk("", &c, &last, &s, &br), "ERR\nEmpty command\n");
+        assert_eq!(talk("aura color ff0000 breath\n", &c, &last, &s, &br), "ERR\nInvalid Aura mode 'breath'\n");
+        assert_eq!(talk("restore ya\n", &c, &last, &s, &br), "ERR\nUnexpected extra arguments: 'ya'\n");
     }
 }

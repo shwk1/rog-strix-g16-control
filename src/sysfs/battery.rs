@@ -6,8 +6,8 @@ use super::{read_trimmed, sys_path, write_value};
 
 const PSU_ROOT: &str = "/sys/class/power_supply";
 
-/// Primer `power_supply` del tipo pedido; `Battery` excluye las de periféricos (`scope=Device`,
-/// p. ej. un ratón inalámbrico). Si ninguno declara tipo, usa el nombre clásico (`BAT0`/`ADP0`).
+/// First `power_supply` of the requested type; `Battery` skips peripheral ones (`scope=Device`,
+/// e.g. a wireless mouse). If none declares a type, falls back to the classic name (`BAT0`/`ADP0`).
 fn find_supply(kind: &str, fallback: &str) -> PathBuf {
     let mut dirs: Vec<PathBuf> = fs::read_dir(sys_path(PSU_ROOT))
         .map(|it| it.flatten().map(|e| e.path()).collect())
@@ -29,7 +29,7 @@ fn ac_online_path() -> PathBuf {
     find_supply("Mains", "ADP0").join("online")
 }
 
-/// Ruta del límite de carga, si el firmware lo expone.
+/// Path of the charge limit, if the firmware exposes it.
 pub fn charge_limit_path() -> Option<PathBuf> {
     Some(battery_dir().join("charge_control_end_threshold")).filter(|p| p.exists())
 }
@@ -58,7 +58,7 @@ pub fn is_ac_online() -> Option<bool> {
     read_trimmed(ac_online_path()).ok().map(|s| s == "1")
 }
 
-/// Consumo instantáneo de la batería y, si descarga, minutos restantes estimados.
+/// Instantaneous battery draw and, when discharging, estimated minutes remaining.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatteryPower {
     pub power_uw: u64,
@@ -66,8 +66,8 @@ pub struct BatteryPower {
     pub minutes_left: Option<u32>,
 }
 
-/// `power_now` (µW) o, si falta, `current_now × voltage_now`; el restante sale de `energy_now/power_now`
-/// o `charge_now/current_now`. Algunos drivers dan corriente con signo: se usa el valor absoluto.
+/// `power_now` (µW) or, if missing, `current_now × voltage_now`; the remaining time comes from `energy_now/power_now`
+/// or `charge_now/current_now`. Some drivers report signed current: the absolute value is used.
 pub fn read_power() -> Option<BatteryPower> {
     let dir = battery_dir();
     let num = |f: &str| {
@@ -92,7 +92,7 @@ pub fn set_charge_limit(limit: u8) -> io::Result<()> {
     if !(40..=100).contains(&limit) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("Límite de carga {}% fuera de rango seguro (40..=100)", limit),
+            format!("Charge limit {}% outside safe range (40..=100)", limit),
         ));
     }
     write_value(battery_dir().join("charge_control_end_threshold"), &limit.to_string())
@@ -181,7 +181,7 @@ mod tests {
         let p = read_power().unwrap();
         assert_eq!((p.power_uw, p.charging, p.minutes_left), (30_000_000, false, Some(120)));
 
-        // Sin power_now: 2 A × 15 V = 30 W; charge_now/current_now = 3 Ah / 2 A = 90 min (corriente negativa).
+        // Without power_now: 2 A × 15 V = 30 W; charge_now/current_now = 3 Ah / 2 A = 90 min (negative current).
         let r = FakeRoot::new();
         r.write(BAT_STATUS_PATH, "Discharging\n")
             .write("/sys/class/power_supply/BAT0/current_now", "-2000000\n")
@@ -190,7 +190,7 @@ mod tests {
         let p = read_power().unwrap();
         assert_eq!((p.power_uw, p.minutes_left), (30_000_000, Some(90)));
 
-        // Cargando o con consumo 0: sin estimación.
+        // Charging or zero draw: no estimate.
         r.write(BAT_STATUS_PATH, "Charging\n");
         let p = read_power().unwrap();
         assert!(p.charging && p.minutes_left.is_none());
