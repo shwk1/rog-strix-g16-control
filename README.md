@@ -33,10 +33,9 @@ Status definitions:
 | Model | `board_name` | Status | Notes |
 | :--- | :--- | :--- | :--- |
 | ASUS ROG Strix G16 (2025) | `G614PR` | **tested** | Reference unit: profiles, charge limit, `asus-armoury` (Linux ≥ 6.19), 3 fan curves, Aura + 8-LED LampArray, M4/M5/Copilot |
+| ASUS TUF Gaming FX505DD (2019) | `FX505DD` | **community** | BIOS `FX505DD.317`, kernel 7.3.8: profiles, charge limit and `panel_overdrive` verified; no fan curves, Aura/LampArray or M4/M5/Copilot keys (not exposed by this model) |
 | Other ASUS ROG (Strix / Zephyrus / Flow) | — | **no data** | Dynamic detection via `rogctl caps`; reports welcome |
 | ASUS TUF Gaming series | — | **no data** | Dynamic detection via `rogctl caps`; reports welcome |
-
-*(No community reports yet.)*
 
 ### Contributing a Model
 

@@ -33,10 +33,9 @@ Estados:
 | Modelo | `board_name` | Estado | Notas |
 | :--- | :--- | :--- | :--- |
 | ASUS ROG Strix G16 (2025) | `G614PR` | **probado** | Equipo de referencia: perfiles, límite de carga, `asus-armoury` (Linux ≥ 6.19), 3 curvas de ventilador, Aura + LampArray de 8 LEDs, M4/M5/Copilot |
+| ASUS TUF Gaming FX505DD (2019) | `FX505DD` | **comunidad** | BIOS `FX505DD.317`, kernel 7.3.8: perfiles, límite de carga y `panel_overdrive` verificados; sin curvas de ventilador, Aura/LampArray ni teclas M4/M5/Copilot (el modelo no los expone) |
 | Otros ASUS ROG (Strix / Zephyrus / Flow) | — | **sin datos** | Detección dinámica con `rogctl caps`; se agradecen reportes |
 | Serie ASUS TUF Gaming | — | **sin datos** | Detección dinámica con `rogctl caps`; se agradecen reportes |
-
-*(Todavía no hay modelos confirmados en estado **comunidad**.)*
 
 ### Cómo aportar un modelo
 
