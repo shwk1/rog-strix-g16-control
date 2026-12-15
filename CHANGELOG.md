@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fix**: a charge limit set with `rogctl battery limit` or the TUI is now saved in `state.json` and survives resume, `rogctl restore`, the end of a rule, and reboots. It used to be silently replaced by the config's `charge_limit` (always set by the NixOS module).
+
 ## 1.0.1 "Karane" — 2026-12-13
 
 - **TUI**: translated all UI labels, tabs, shortcuts, and warnings to English; removed the `Daemon OK` / `Sin daemon` status badge from the header.

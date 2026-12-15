@@ -146,7 +146,7 @@ Run `rogctl --help` for the full command list (`power`, `mux`, `fan set`, `keys-
 Define `[[rule]]` blocks at the end of `/etc/rogd/config.toml` (see [`config.example.toml`](config.example.toml)). Rules match AC state (`ac`), running processes (`process`, matching `/proc/<pid>/comm`), or CPU temperature (`cpu_temp_above` with `hysteresis`). Conditions combine with AND, and the **last** matching rule wins. Run `rogctl rules` to inspect the active rule.
 
 - Rule `actions` are **`rogctl` protocol commands**, never shell commands, and cannot run `mux set`.
-- When a rule stops matching, `rogd` restores the AC or battery profile, the configured `charge_limit`, and the saved lighting state. It does **not** revert `power set`, `fan set` curve points, or `battery limit` (unless `charge_limit` is set in the config).
+- When a rule stops matching, `rogd` restores the AC or battery profile, the charge limit (the last one set with `rogctl battery limit` or the TUI, else the config's `charge_limit`), and the saved lighting state. It does **not** revert `power set`, `fan set` curve points, or `battery limit` (unless one was set by hand or in the config).
 
 ## `rog-tui` Keybindings
 

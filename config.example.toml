@@ -6,7 +6,8 @@ socket_path = "/run/rogd.sock"
 ac_profile = "performance"
 bat_profile = "quiet"
 
-# Maximum battery charge limit (40..100)
+# Maximum battery charge limit (40..100). A limit set later with `rogctl battery limit` (or the TUI)
+# is saved in state_path and wins over this one on restore, resume and reboot.
 charge_limit = 80
 
 # Remap the Copilot key (LeftMeta + LeftShift + F23) to Right Ctrl
@@ -27,9 +28,9 @@ initial_kbd_brightness = 2
 
 # Automatic profiles: [[rule]] blocks at the end of the file. Conditions are combined with AND;
 # the last matching rule wins and its actions are applied once, when it activates. When it stops
-# matching, the AC/battery profile and the saved state (charge limit from this config, curves and
-# lighting) come back. `power set`, `battery limit` without `charge_limit`, and the contents of
-# `fan set` are NOT reverted.
+# matching, the AC/battery profile and the saved state (last charge limit set by hand, else this
+# config's, curves and lighting) come back. `power set`, `battery limit` when no limit was ever set
+# by hand or here, and the contents of `fan set` are NOT reverted.
 # Actions are `rogctl` commands (not shell; `mux set` is not allowed). Status: `rogctl rules`.
 #
 # [[rule]]
