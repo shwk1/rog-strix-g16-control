@@ -32,6 +32,7 @@ impl MuxMode {
 pub enum PersistSlot {
     Brightness,
     Aura,
+    ChargeLimit,
 }
 
 /// Daemon protocol command. The text is parsed once here; `Display` gives the canonical form
@@ -206,6 +207,7 @@ impl Command {
         match self {
             Self::AuraBrightness(_) => Some(PersistSlot::Brightness),
             Self::AuraColor { .. } | Self::AuraLampArray { .. } | Self::AuraLeds(_) => Some(PersistSlot::Aura),
+            Self::BatteryLimit(_) => Some(PersistSlot::ChargeLimit),
             _ => None,
         }
     }
@@ -483,7 +485,8 @@ mod tests {
         for line in ["aura color ff0000", "aura lamparray ff0000", "aura leds 0:ff0000"] {
             assert_eq!(slot(line), Some(PersistSlot::Aura), "{line}");
         }
-        for line in ["aura autonomous on", "profile set quiet", "fan auto", "status", "restore", "battery limit 80"] {
+        assert_eq!(slot("battery limit 80"), Some(PersistSlot::ChargeLimit));
+        for line in ["aura autonomous on", "profile set quiet", "fan auto", "status", "restore"] {
             assert_eq!(slot(line), None, "{line}");
         }
     }

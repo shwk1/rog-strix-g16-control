@@ -147,7 +147,7 @@ Ejecuta `rogctl --help` para ver el listado completo (`power`, `mux`, `fan set`,
 Puedes definir bloques `[[rule]]` al final de `/etc/rogd/config.toml` (ver [`config.example.toml`](config.example.toml)) según cargador (`ac`), procesos en ejecución (`process`, sobre `/proc/<pid>/comm`) o temperatura de CPU (`cpu_temp_above` con `hysteresis`). Las condiciones se combinan con AND y gana la **última** regla del archivo que coincide; puedes consultar la activa con `rogctl rules`.
 
 - Las acciones (`actions`) son **comandos de `rogctl`**, nunca comandos de shell, y `mux set` no se permite.
-- Al dejar de coincidir la regla vuelven el perfil AC/batería, el límite de carga fijado en la config y la luz guardada. **No** se revierten `power set`, `battery limit` (si la config no fija `charge_limit`) ni los puntos de `fan set`.
+- Al dejar de coincidir la regla vuelven el perfil AC/batería, el límite de carga (el último fijado con `rogctl battery limit` o el TUI; si no hay, el `charge_limit` de la config) y la luz guardada. **No** se revierten `power set`, `battery limit` (si nunca se fijó uno a mano ni en la config) ni los puntos de `fan set`.
 
 ## Atajos de `rog-tui`
 
