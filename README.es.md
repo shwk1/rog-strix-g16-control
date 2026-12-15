@@ -189,4 +189,4 @@ Forma parte del entorno de trabajo en NixOS junto a [`nixos-config`](https://git
 
 ## Licencia
 
-[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE) © 2026 shwk1
+[GPL-3.0](LICENSE) © 2026 shwk1

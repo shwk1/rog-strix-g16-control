@@ -188,4 +188,4 @@ Part of a NixOS workstation setup alongside [`nixos-config`](https://github.com/
 
 ## License
 
-[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE) © 2026 shwk1
+[GPL-3.0](LICENSE) © 2026 shwk1
