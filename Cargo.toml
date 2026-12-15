@@ -3,7 +3,7 @@ name = "rogd"
 version = "1.0.1"
 edition = "2021"
 description = "Lightweight Rust daemon, CLI and TUI (ratatui) for ASUS ROG/TUF laptops on Linux/NixOS (reference: G614PR)"
-license = "GPL-3.0-only"
+license = "MIT OR Apache-2.0"
 
 [lib]
 name = "rogd"
@@ -37,7 +37,7 @@ strip = true
 name = "rogd"
 maintainer = "shwk1 <https://github.com/shwk1>"
 copyright = "2026, shwk1"
-license-file = ["LICENSE", "0"]
+license-file = ["LICENSE-MIT", "0"]
 extended-description = """\
 Lightweight Rust daemon (rogd), CLI (rogctl) and TUI (rog-tui) for \
 controlling ASUS ROG/TUF laptops on Linux by detecting hardware capabilities."""
@@ -54,4 +54,5 @@ assets = [
     ["dist/rogd.service", "lib/systemd/system/rogd.service", "644"],
     ["config.example.toml", "etc/rogd/config.toml", "644"],
     ["README.md", "usr/share/doc/rogd/README.md", "644"],
+    ["LICENSE-APACHE", "usr/share/doc/rogd/LICENSE-APACHE", "644"],
 ]

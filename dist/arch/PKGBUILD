@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc="Lightweight Rust daemon, CLI and TUI for ASUS ROG/TUF laptops on Linux"
 arch=('x86_64')
 url="https://github.com/shwk1/rog-strix-g16-control"
-license=('GPL-3.0-only')
+license=('MIT OR Apache-2.0')
 depends=('glibc' 'gcc-libs')
 makedepends=('cargo')
 conflicts=('asusctl')
@@ -41,5 +41,5 @@ package() {
     install -Dm755 target/release/rog-tui "$pkgdir/usr/bin/rog-tui"
     install -Dm644 dist/rogd.service "$pkgdir/usr/lib/systemd/system/rogd.service"
     install -Dm644 config.example.toml "$pkgdir/etc/rogd/config.toml"
-    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname/"
 }
